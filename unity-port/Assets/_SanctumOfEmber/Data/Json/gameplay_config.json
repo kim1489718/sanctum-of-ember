@@ -1,0 +1,48 @@
+{
+  "isometric": {
+    "tilePixelWidth": 96,
+    "tilePixelHeight": 48,
+    "recommendedPixelsPerUnit": 96,
+    "unityGridCellSizeX": 1.0,
+    "unityGridCellSizeY": 0.5,
+    "spriteFootPivotX": 0.5,
+    "spriteFootPivotY": 0.07,
+    "walkSheetFrameCount": 4,
+    "walkClipSampleRate": 8
+  },
+  "progression": {
+    "maxStages": 22,
+    "mapSize": 60,
+    "maxInventorySlots": 24,
+    "startingGold": 60,
+    "initialXpToNext": 120,
+    "xpGrowthMultiplier": 1.42,
+    "levelUpHpBonus": 32,
+    "levelUpMpBonus": 14,
+    "levelUpAtkBonus": 5,
+    "levelUpDefBonus": 2,
+    "maxCritRate": 0.85
+  },
+  "potions": {
+    "infiniteUses": true,
+    "cooldownSeconds": 5.0,
+    "hpRestoreRatio": 0.48,
+    "mpRestoreRatio": 0.55
+  },
+  "lootQol": {
+    "magneticPullRadius": 3.8,
+    "autoCollectRadius": 0.95,
+    "defaultAutoEquipEnabled": true,
+    "defaultAutoSalvageEnabled": true,
+    "defaultSalvageNormal": true,
+    "defaultSalvageMagic": true,
+    "defaultSalvageRare": false
+  },
+  "combatFeel": {
+    "hitStopSeconds": 0.04,
+    "portalAutoEnterRadius": 1.15,
+    "portalSpawnGraceSeconds": 0.85,
+    "bossCutInDurationSeconds": 1.65,
+    "skillCutInDurationSeconds": 0.72
+  }
+}

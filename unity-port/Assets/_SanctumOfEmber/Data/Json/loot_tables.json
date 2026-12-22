@@ -1,0 +1,168 @@
+{
+  "dropPotionItems": false,
+  "normalMobEquipDropChance": 0.72,
+  "rarityRollThresholds": {
+    "uniqueMax": 0.1,
+    "rareMax": 0.32,
+    "magicMax": 0.68
+  },
+  "rarities": [
+    { "id": "normal", "label": "일반", "colorHex": "#e8e4dc", "powerMult": 1.0, "sellBase": 16 },
+    { "id": "magic", "label": "매직", "colorHex": "#5299ff", "powerMult": 1.02, "sellBase": 38 },
+    { "id": "rare", "label": "레어", "colorHex": "#f5d442", "powerMult": 1.08, "sellBase": 85 },
+    { "id": "unique", "label": "유니크", "colorHex": "#ff8a24", "powerMult": 1.2, "sellBase": 180 }
+  ],
+  "slots": [
+    { "slot": "weapon", "label": "무기", "baseNames": ["강철 장검", "성당 대검", "처형인의 도", "창염 세이버", "흑철 랜스", "십자 할버드", "창공 전술궁"] },
+    { "slot": "armor", "label": "제복", "baseNames": ["장교 외투", "흑철 코트", "심문관 롱코트", "성전사 전투복", "황혼의 케이프"] },
+    { "slot": "helm", "label": "군모", "baseNames": ["철제 군모", "근위병 제모", "성당 모자", "집행관 정모", "흑철 관"] },
+    { "slot": "boots", "label": "군화", "baseNames": ["가죽 군화", "강철 전투화", "추격자 부츠", "성당 장화", "백색 그리브"] },
+    { "slot": "ring", "label": "반지", "baseNames": ["황동 반지", "청옥 인장", "고딕 반지", "불꽃의 서약", "심판의 고리"] },
+    { "slot": "amulet", "label": "목걸이", "baseNames": ["리본 초커", "성당 목걸이", "십자 메달", "화염 팬던트", "흑요석 브로치"] }
+  ],
+  "magicPrefixes": ["날카로운", "불꽃의", "창염의", "견고한", "성스러운", "황혼의", "신속한", "피의"],
+  "magicSuffixes": ["결의", "파멸", "수호", "섬광", "응징", "기백", "철벽", "불멸"],
+  "rareFirstNames": ["지옥불", "적월", "타락한", "고결한", "찬란한", "서약의", "심판자", "창공의"],
+  "rareSecondNames": ["단죄자", "눈물", "송곳니", "날개", "왕관", "맹세", "심장", "유산"],
+  "affixes": [
+    { "key": "atk", "label": "공격력", "min": 4, "max": 11, "suffix": "" },
+    { "key": "def", "label": "방어력", "min": 3, "max": 9, "suffix": "" },
+    { "key": "maxHp", "label": "최대 체력", "min": 28, "max": 72, "suffix": "" },
+    { "key": "maxMp", "label": "최대 마나", "min": 18, "max": 46, "suffix": "" },
+    { "key": "critRate", "label": "치명타 확률", "min": 3, "max": 9, "suffix": "%" },
+    { "key": "lifeOnHit", "label": "적중 시 생명력 회복", "min": 3, "max": 8, "suffix": "" },
+    { "key": "moveSpeedPct", "label": "이동 속도", "min": 4, "max": 11, "suffix": "%" }
+  ],
+  "uniques": [
+    {
+      "name": "창염의 단두대",
+      "slot": "weapon",
+      "baseName": "처형인의 대검",
+      "atk": 46,
+      "def": 0,
+      "affixes": [
+        { "key": "critRate", "label": "치명타 확률", "value": 14, "suffix": "%" },
+        { "key": "lifeOnHit", "label": "적중 시 생명력 회복", "value": 9, "suffix": "" },
+        { "key": "maxMp", "label": "최대 마나", "value": 35, "suffix": "" }
+      ],
+      "flavorText": "“검신이 푸른 불꽃을 품으면, 성당의 어둠이 두 갈래로 갈라진다.”"
+    },
+    {
+      "name": "스칼렛의 홍련 십자창",
+      "slot": "weapon",
+      "baseName": "그랜드 할버드",
+      "atk": 51,
+      "def": 2,
+      "affixes": [
+        { "key": "atk", "label": "공격력", "value": 15, "suffix": "" },
+        { "key": "maxHp", "label": "최대 체력", "value": 85, "suffix": "" },
+        { "key": "lifeOnHit", "label": "적중 시 생명력 회복", "value": 10, "suffix": "" }
+      ],
+      "flavorText": "“황금빛 십자날이 스친 자리마다 붉은 장미처럼 창염이 피어난다.”"
+    },
+    {
+      "name": "실비아의 창공 뇌전궁",
+      "slot": "weapon",
+      "baseName": "아크 컴파운드",
+      "atk": 48,
+      "def": 0,
+      "affixes": [
+        { "key": "critRate", "label": "치명타 확률", "value": 17, "suffix": "%" },
+        { "key": "moveSpeedPct", "label": "이동 속도", "value": 12, "suffix": "%" },
+        { "key": "maxMp", "label": "최대 마나", "value": 50, "suffix": "" }
+      ],
+      "flavorText": "“당겨진 시위가 울리면, 성당의 잿빛 천장 아래 푸른 벼락이 내리꽂힌다.”"
+    },
+    {
+      "name": "백야의 심문관 코트",
+      "slot": "armor",
+      "baseName": "심문관 롱코트",
+      "atk": 12,
+      "def": 34,
+      "affixes": [
+        { "key": "maxHp", "label": "최대 체력", "value": 110, "suffix": "" },
+        { "key": "def", "label": "방어력", "value": 14, "suffix": "" },
+        { "key": "moveSpeedPct", "label": "이동 속도", "value": 10, "suffix": "%" }
+      ],
+      "flavorText": "“불타는 안감은 악마의 시선을 태워버리기 위해 직조되었다.”"
+    },
+    {
+      "name": "아오이의 금장 군모",
+      "slot": "helm",
+      "baseName": "집행관 정모",
+      "atk": 10,
+      "def": 20,
+      "affixes": [
+        { "key": "maxMp", "label": "최대 마나", "value": 55, "suffix": "" },
+        { "key": "critRate", "label": "치명타 확률", "value": 10, "suffix": "%" },
+        { "key": "atk", "label": "공격력", "value": 8, "suffix": "" }
+      ],
+      "flavorText": "“황금빛 매듭 장식은 결코 떨어지지 않는다.”"
+    },
+    {
+      "name": "에델의 전술 탄띠 제복",
+      "slot": "armor",
+      "baseName": "장교 전투복",
+      "atk": 18,
+      "def": 28,
+      "affixes": [
+        { "key": "critRate", "label": "치명타 확률", "value": 12, "suffix": "%" },
+        { "key": "maxHp", "label": "최대 체력", "value": 90, "suffix": "" },
+        { "key": "lifeOnHit", "label": "적중 시 생명력 회복", "value": 7, "suffix": "" }
+      ],
+      "flavorText": "“단 한 치의 오차도 허용하지 않는 백야의 규율.”"
+    },
+    {
+      "name": "벨리알의 파멸대검",
+      "slot": "weapon",
+      "baseName": "지옥불 대검",
+      "atk": 54,
+      "def": 4,
+      "affixes": [
+        { "key": "atk", "label": "공격력", "value": 18, "suffix": "" },
+        { "key": "critRate", "label": "치명타 확률", "value": 11, "suffix": "%" },
+        { "key": "maxHp", "label": "최대 체력", "value": 65, "suffix": "" }
+      ],
+      "flavorText": "“타락한 심문관이 마지막까지 휘둘렀던 녹아내린 강철.”"
+    },
+    {
+      "name": "홍련의 리본 초커",
+      "slot": "amulet",
+      "baseName": "리본 초커",
+      "atk": 14,
+      "def": 6,
+      "affixes": [
+        { "key": "maxHp", "label": "최대 체력", "value": 80, "suffix": "" },
+        { "key": "maxMp", "label": "최대 마나", "value": 45, "suffix": "" },
+        { "key": "critRate", "label": "치명타 확률", "value": 9, "suffix": "%" }
+      ],
+      "flavorText": "“심장박동에 맞춰 희미한 주황빛 맥동이 울린다.”"
+    },
+    {
+      "name": "심연보행자 백색 군화",
+      "slot": "boots",
+      "baseName": "백색 전투화",
+      "atk": 6,
+      "def": 18,
+      "affixes": [
+        { "key": "moveSpeedPct", "label": "이동 속도", "value": 18, "suffix": "%" },
+        { "key": "def", "label": "방어력", "value": 12, "suffix": "" },
+        { "key": "maxHp", "label": "최대 체력", "value": 60, "suffix": "" }
+      ],
+      "flavorText": "“핏빛 제단 위를 걸어도 한 점의 얼룩조차 남지 않는다.”"
+    },
+    {
+      "name": "타락천사의 불꽃 인장",
+      "slot": "ring",
+      "baseName": "고딕 인장",
+      "atk": 16,
+      "def": 6,
+      "affixes": [
+        { "key": "lifeOnHit", "label": "적중 시 생명력 회복", "value": 11, "suffix": "" },
+        { "key": "critRate", "label": "치명타 확률", "value": 10, "suffix": "%" },
+        { "key": "atk", "label": "공격력", "value": 10, "suffix": "" }
+      ],
+      "flavorText": "“꺼지지 않는 불씨를 품은 고대 집행관의 반지.”"
+    }
+  ]
+}

@@ -1,0 +1,248 @@
+{
+  "characters": [
+    {
+      "id": "aoi",
+      "name": "아오이",
+      "title": "창염의 집행관",
+      "enName": "AOI",
+      "weaponName": "창염 세이버 (집행관 장검)",
+      "combatRole": "근접 광역 · 화상 지속피해",
+      "attackMotion": "sword",
+      "portraitPath": "Assets/_SanctumOfEmber/Art/UI/Portraits/hero_aoi_portrait.jpg",
+      "cutinPath": "Assets/_SanctumOfEmber/Art/UI/CutIns/hero_aoi_cutin.jpg",
+      "fullIllustrationPath": "Assets/_SanctumOfEmber/Art/UI/FullIllustrations/hero_aoi_full.jpg",
+      "idleSpritePath": "Assets/_SanctumOfEmber/Art/Sprites/Heroes/Aoi/aoi_idle.png",
+      "walkSheetPath": "Assets/_SanctumOfEmber/Art/Sprites/Heroes/Aoi/aoi_walk.png",
+      "palette": {
+        "hairMain": "#1352c8",
+        "hairLight": "#5a9cff",
+        "hairDark": "#0b2d78",
+        "eye": "#b6e61e",
+        "eyeGlow": "#d7ff47",
+        "coatMain": "#f5820d",
+        "coatShadow": "#bf5900",
+        "coatLining": "#98e015",
+        "dressMain": "#282c25",
+        "dressShadow": "#161814",
+        "accent": "#f5b822",
+        "slashPrimary": "#ff7b00",
+        "slashSecondary": "#1d64e8",
+        "slashSpark": "#b6e61e"
+      },
+      "baseStats": {
+        "maxHp": 280,
+        "maxMp": 150,
+        "atk": 28,
+        "def": 9,
+        "critRate": 0.16,
+        "moveSpeed": 4.7
+      },
+      "basicAttack": {
+        "name": "창염 베기",
+        "shortDesc": "전방 140° 연속 검기 베기 · 적중 시 MP +7 회복",
+        "cooldown": 0.4,
+        "engageRange": 2.15,
+        "mpGainOnHit": 7
+      },
+      "skill1": {
+        "id": "skill1",
+        "hotkey": "E",
+        "name": "청염 회전참",
+        "shortDesc": "전방 도약 360° 이중 화염 회전참 + 화상 부여",
+        "manaCost": 14,
+        "cooldown": 3.0
+      },
+      "skill2": {
+        "id": "skill2",
+        "hotkey": "R",
+        "name": "홍련의 심판진",
+        "shortDesc": "컷인 · 지정 위치 화염·청염 마법진 3연타 + 화상",
+        "manaCost": 24,
+        "cooldown": 3.6
+      }
+    },
+    {
+      "id": "edel",
+      "name": "에델",
+      "title": "백야의 심문관",
+      "enName": "EDEL",
+      "weaponName": "백야 심문검 (세이버)",
+      "combatRole": "고속 참격 · 고치명타 처형",
+      "attackMotion": "sword",
+      "portraitPath": "Assets/_SanctumOfEmber/Art/UI/Portraits/hero_edel_portrait.jpg",
+      "cutinPath": "Assets/_SanctumOfEmber/Art/UI/CutIns/hero_edel_cutin.jpg",
+      "fullIllustrationPath": "Assets/_SanctumOfEmber/Art/UI/FullIllustrations/hero_edel_full.jpg",
+      "idleSpritePath": "Assets/_SanctumOfEmber/Art/Sprites/Heroes/Edel/edel_idle.png",
+      "walkSheetPath": "Assets/_SanctumOfEmber/Art/Sprites/Heroes/Edel/edel_walk.png",
+      "palette": {
+        "hairMain": "#dcd3be",
+        "hairLight": "#f6f2e8",
+        "hairDark": "#a79b83",
+        "eye": "#38b8cc",
+        "eyeGlow": "#78e8f5",
+        "coatMain": "#1b1c20",
+        "coatShadow": "#0d0e11",
+        "coatLining": "#ff7a00",
+        "dressMain": "#f2f2f5",
+        "dressShadow": "#c7c8d1",
+        "accent": "#ff7b00",
+        "slashPrimary": "#ff7b00",
+        "slashSecondary": "#f2f4f8",
+        "slashSpark": "#38b8cc"
+      },
+      "baseStats": {
+        "maxHp": 265,
+        "maxMp": 155,
+        "atk": 30,
+        "def": 8,
+        "critRate": 0.24,
+        "moveSpeed": 4.85
+      },
+      "basicAttack": {
+        "name": "단죄의 일섬",
+        "shortDesc": "고속 근접 베기 · 치명타 확률 +15% & MP +7 회복",
+        "cooldown": 0.36,
+        "engageRange": 2.15,
+        "mpGainOnHit": 7
+      },
+      "skill1": {
+        "id": "skill1",
+        "hotkey": "E",
+        "name": "섬광 십자참",
+        "shortDesc": "전방 치명타 십자 이중 참격 (치명타 +25%)",
+        "manaCost": 14,
+        "cooldown": 2.8
+      },
+      "skill2": {
+        "id": "skill2",
+        "hotkey": "R",
+        "name": "성흔의 철창진",
+        "shortDesc": "컷인 · 지정 위치 심판의 창 투하 및 충격파 3연타",
+        "manaCost": 24,
+        "cooldown": 3.6
+      }
+    },
+    {
+      "id": "scarlet",
+      "name": "스칼렛",
+      "title": "홍련의 창기사",
+      "enName": "SCARLET",
+      "weaponName": "홍련 십자창 (그랜드 할버드)",
+      "combatRole": "중거리 직선 관통 · 돌진 & 출혈",
+      "attackMotion": "spear",
+      "portraitPath": "Assets/_SanctumOfEmber/Art/UI/Portraits/hero_scarlet_portrait.jpg",
+      "cutinPath": "Assets/_SanctumOfEmber/Art/UI/CutIns/hero_scarlet_cutin.jpg",
+      "fullIllustrationPath": "Assets/_SanctumOfEmber/Art/UI/FullIllustrations/hero_scarlet_full.jpg",
+      "idleSpritePath": "Assets/_SanctumOfEmber/Art/Sprites/Heroes/Scarlet/scarlet_idle.png",
+      "walkSheetPath": "Assets/_SanctumOfEmber/Art/Sprites/Heroes/Scarlet/scarlet_walk.png",
+      "palette": {
+        "hairMain": "#c82a2a",
+        "hairLight": "#ff5d47",
+        "hairDark": "#7a1212",
+        "eye": "#f5b822",
+        "eyeGlow": "#ffe066",
+        "coatMain": "#1c1817",
+        "coatShadow": "#0d0a09",
+        "coatLining": "#b81d24",
+        "dressMain": "#f2f0ec",
+        "dressShadow": "#c7c1b8",
+        "accent": "#e3be78",
+        "slashPrimary": "#e02828",
+        "slashSecondary": "#f5b822",
+        "slashSpark": "#ff7b3a"
+      },
+      "baseStats": {
+        "maxHp": 305,
+        "maxMp": 140,
+        "atk": 31,
+        "def": 11,
+        "critRate": 0.18,
+        "moveSpeed": 4.8
+      },
+      "basicAttack": {
+        "name": "홍련 직선창",
+        "shortDesc": "긴 사거리의 직선 관통 찌르기 · 적중 시 MP +7 회복",
+        "cooldown": 0.38,
+        "engageRange": 3.35,
+        "mpGainOnHit": 7
+      },
+      "skill1": {
+        "id": "skill1",
+        "hotkey": "E",
+        "name": "진홍 돌진창",
+        "shortDesc": "전방 고속 돌진 관통 창격 · 경로상 적 관통 및 출혈",
+        "manaCost": 14,
+        "cooldown": 3.0
+      },
+      "skill2": {
+        "id": "skill2",
+        "hotkey": "R",
+        "name": "광역 홍련 창우",
+        "shortDesc": "컷인 · 회전 창격 폭풍 + 창우 낙하 3연타 및 출혈",
+        "manaCost": 26,
+        "cooldown": 4.0
+      }
+    },
+    {
+      "id": "sylvia",
+      "name": "실비아",
+      "title": "창공의 저격수",
+      "enName": "SYLVIA",
+      "weaponName": "창공 전술궁 (아크 컴파운드)",
+      "combatRole": "원거리 고속 사격 · 다중 관통 & 뇌전",
+      "attackMotion": "bow",
+      "portraitPath": "Assets/_SanctumOfEmber/Art/UI/Portraits/hero_sylvia_portrait.jpg",
+      "cutinPath": "Assets/_SanctumOfEmber/Art/UI/CutIns/hero_sylvia_cutin.jpg",
+      "fullIllustrationPath": "Assets/_SanctumOfEmber/Art/UI/FullIllustrations/hero_sylvia_full.jpg",
+      "idleSpritePath": "Assets/_SanctumOfEmber/Art/Sprites/Heroes/Sylvia/sylvia_idle.png",
+      "walkSheetPath": "Assets/_SanctumOfEmber/Art/Sprites/Heroes/Sylvia/sylvia_walk.png",
+      "palette": {
+        "hairMain": "#d5dde8",
+        "hairLight": "#f4f8ff",
+        "hairDark": "#95a6bd",
+        "eye": "#26c2f0",
+        "eyeGlow": "#7aefff",
+        "coatMain": "#19222c",
+        "coatShadow": "#0d131a",
+        "coatLining": "#22a7d4",
+        "dressMain": "#eef3f7",
+        "dressShadow": "#bcc7d4",
+        "accent": "#38d2f5",
+        "slashPrimary": "#26c2f0",
+        "slashSecondary": "#1c6ce0",
+        "slashSpark": "#a8f2ff"
+      },
+      "baseStats": {
+        "maxHp": 240,
+        "maxMp": 170,
+        "atk": 29,
+        "def": 7,
+        "critRate": 0.26,
+        "moveSpeed": 5.05
+      },
+      "basicAttack": {
+        "name": "창공 마력화살",
+        "shortDesc": "빠른 원거리 푸른 에너지 화살 발사 · 적중 시 MP +8 회복",
+        "cooldown": 0.3,
+        "engageRange": 6.2,
+        "mpGainOnHit": 8
+      },
+      "skill1": {
+        "id": "skill1",
+        "hotkey": "E",
+        "name": "창공 5연발 사격",
+        "shortDesc": "부채꼴 5연발 관통 에너지 화살 일제 사격",
+        "manaCost": 15,
+        "cooldown": 2.7
+      },
+      "skill2": {
+        "id": "skill2",
+        "hotkey": "R",
+        "name": "천둥 화살비 폭격",
+        "shortDesc": "컷인 · 지정 위치에 천둥 화살비 4연속 낙뢰 폭격 및 둔화",
+        "manaCost": 26,
+        "cooldown": 4.0
+      }
+    }
+  ]
+}
