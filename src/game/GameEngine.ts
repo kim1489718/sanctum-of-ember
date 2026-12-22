@@ -1,0 +1,2074 @@
+import type {
+  Afterimage,
+  AoeVfx,
+  CharacterId,
+  ClickRipple,
+  ComputedStats,
+  CutInState,
+  DungeonMap,
+  DungeonShrine,
+  EquipItem,
+  EquipSlot,
+  FloatingText,
+  GroundCrack,
+  GroundDrop,
+  HudState,
+  ImpactFlash,
+  Monster,
+  Particle,
+  Projectile,
+  SlashVfx,
+  ToastNotice,
+} from '../types/game';
+import { CHARACTERS, CHARACTER_ORDER } from './characters';
+import { generateDungeon, getZoneName, spawnWaveNearPlayer } from './dungeon';
+import { angleDiff, canStandAt, clamp, dist2D, moveWithSlide, screenToWorld, worldToScreen } from './iso';
+import {
+  computePlayerStats,
+  createStarterEquipment,
+  RARITY_COLOR,
+  RARITY_LABEL,
+  rollMonsterDrops,
+  rollShrineDrops,
+} from './loot';
+import { computeHeroinePose, drawHeroineSprite, renderAfterimages } from './renderCharacter';
+import { drawMonsterSprite } from './renderMonsters';
+import {
+  renderAoeVfx,
+  renderFloatingTexts,
+  renderGroundCracks,
+  renderImpactFlashes,
+  renderParticles,
+  renderProjectiles,
+  renderSlashVfx,
+} from './renderVfx';
+import {
+  drawShrineChest,
+  drawTorchBrazier,
+  drawWallOrPillar,
+  getIsoDepth,
+  renderClickRipples,
+  renderFloorLayer,
+  renderFloorLightPools,
+  renderGroundDrops,
+  renderLightingOverlay,
+  renderMinimap,
+} from './renderWorld';
+import { sound } from './sound';
+import { preloadSprites } from './sprites';
+
+const MAX_INVENTORY = 24;
+
+export class GameEngine {
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private onHudUpdate: (state: HudState) => void;
+
+  private rafId: number | null = null;
+  private lastTs = 0;
+  private simTime = 0;
+  private hudEmitAccum = 0;
+
+  private viewW = 1280;
+  private viewH = 720;
+  private dpr = 1;
+  private worldZoom = 1;
+  private virtualW = 1280;
+  private virtualH = 720;
+
+  // World & entities
+  private map!: DungeonMap;
+  private monsters: Monster[] = [];
+  private drops: GroundDrop[] = [];
+  private projectiles: Projectile[] = [];
+  private slashes: SlashVfx[] = [];
+  private aoes: AoeVfx[] = [];
+  private particles: Particle[] = [];
+  private floatingTexts: FloatingText[] = [];
+  private ripples: ClickRipple[] = [];
+  private afterimages: Afterimage[] = [];
+  private groundCracks: GroundCrack[] = [];
+  private impactFlashes: ImpactFlash[] = [];
+
+  // Player state
+  private characterId: CharacterId = 'aoi';
+  private level = 1;
+  private xp = 0;
+  private xpToNext = 120;
+  private playerWx = 7.6;
+  private playerWy = 7.6;
+  private playerFacing = Math.PI * 0.25;
+  private playerKnockVx = 0;
+  private playerKnockVy = 0;
+  private hp = 280;
+  private mp = 150;
+  private gold = 60;
+  private kills = 0;
+  private hpPotions = 5;
+  private mpPotions = 5;
+  private equipped: Partial<Record<EquipSlot, EquipItem>> = {};
+  private inventory: EquipItem[] = [];
+  private unseenLootCount = 0;
+  private stats!: ComputedStats;
+
+  // Motion & combat timers
+  private moveTarget: { wx: number; wy: number } | null = null;
+  private attackTargetId: string | null = null;
+  private pickupTargetId: string | null = null;
+  private shrineTargetId: string | null = null;
+  private isMoving = false;
+  private moveAnimTime = 0;
+  private attackSwing = 0;
+  private comboStep = 0;
+  private hitFlash = 0;
+  private dashTimer = 0;
+  private dashVx = 0;
+  private dashVy = 0;
+  private afterimageTimer = 0;
+  private hitStopTimer = 0;
+  private hitStopCooldown = 0;
+  private skill1Cd = 0;
+  private skill2Cd = 0;
+  private dashCd = 0;
+  private lowManaFlash = 0;
+  private screenShake = 0;
+  private shakeAngle = 0;
+  private playerDead = false;
+  private bossDefeated = false;
+  private autoWaveTimer = 0;
+
+  // Camera
+  private camWx = 7.6;
+  private camWy = 7.6;
+
+  // Input state
+  private mouseSx = 640;
+  private mouseSy = 320;
+  private hasMouseMoved = false;
+  private isMouseDownLeft = false;
+  private isShiftDown = false;
+  private hoveredMonsterId: string | null = null;
+  private joyX = 0;
+  private joyY = 0;
+  private lastTouchTime = -1000;
+  private resizeObserver: ResizeObserver | null = null;
+
+  // UI toggles
+  private showLootLabels = true;
+  private showMinimap = typeof window !== 'undefined' ? window.innerWidth >= 640 : true;
+  private inventoryOpen = false;
+  private toasts: ToastNotice[] = [];
+  private cutIn: CutInState | null = null;
+  private cutInTimer = 0;
+  private cutInSeq = 1;
+  private fxSeq = 1;
+
+  constructor(canvas: HTMLCanvasElement, onHudUpdate: (state: HudState) => void) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d')!;
+    this.onHudUpdate = onHudUpdate;
+
+    preloadSprites();
+    this.initNewRun();
+    this.bindEvents();
+    this.handleResize();
+    this.emitHud();
+  }
+
+  private initNewRun(): void {
+    const generated = generateDungeon();
+    this.map = generated.map;
+    this.monsters = generated.monsters;
+    this.drops = [];
+    this.projectiles = [];
+    this.slashes = [];
+    this.aoes = [];
+    this.particles = [];
+    this.floatingTexts = [];
+    this.ripples = [];
+    this.afterimages = [];
+    this.groundCracks = [];
+    this.impactFlashes = [];
+    this.playerKnockVx = 0;
+    this.playerKnockVy = 0;
+    this.hitStopTimer = 0;
+    this.hitStopCooldown = 0;
+
+    this.level = 1;
+    this.xp = 0;
+    this.xpToNext = 120;
+    this.gold = 60;
+    this.kills = 0;
+    this.hpPotions = 5;
+    this.mpPotions = 5;
+    this.equipped = createStarterEquipment(this.characterId);
+    this.inventory = [];
+    this.unseenLootCount = 0;
+    this.recomputeStats(true);
+
+    this.playerWx = this.map.playerSpawn.wx;
+    this.playerWy = this.map.playerSpawn.wy;
+    this.camWx = this.playerWx;
+    this.camWy = this.playerWy;
+    this.playerFacing = Math.PI * 0.25;
+    this.moveTarget = null;
+    this.attackTargetId = null;
+    this.pickupTargetId = null;
+    this.shrineTargetId = null;
+    this.skill1Cd = 0;
+    this.skill2Cd = 0;
+    this.dashCd = 0;
+    this.playerDead = false;
+    this.bossDefeated = false;
+    this.cutIn = null;
+    this.revealFog(this.playerWx, this.playerWy, 8);
+    this.pushToast('지하 대성당에 입장했습니다. 스켈레톤을 처치하고 장비를 파밍하세요!', '#e3be78');
+  }
+
+  private recomputeStats(healToFull = false): void {
+    const prevMaxHp = this.stats?.maxHp ?? 0;
+    const prevMaxMp = this.stats?.maxMp ?? 0;
+    this.stats = computePlayerStats(CHARACTERS[this.characterId], this.equipped, this.level);
+    if (healToFull) {
+      this.hp = this.stats.maxHp;
+      this.mp = this.stats.maxMp;
+    } else {
+      if (this.stats.maxHp > prevMaxHp) this.hp += this.stats.maxHp - prevMaxHp;
+      if (this.stats.maxMp > prevMaxMp) this.mp += this.stats.maxMp - prevMaxMp;
+      this.hp = Math.min(this.hp, this.stats.maxHp);
+      this.mp = Math.min(this.mp, this.stats.maxMp);
+    }
+  }
+
+  private revealFog(wx: number, wy: number, radius: number): void {
+    const cx = Math.floor(wx);
+    const cy = Math.floor(wy);
+    const r = Math.ceil(radius);
+    for (let y = cy - r; y <= cy + r; y++) {
+      for (let x = cx - r; x <= cx + r; x++) {
+        if (x >= 0 && y >= 0 && x < this.map.width && y < this.map.height) {
+          if (Math.hypot(x - wx, y - wy) <= radius) {
+            this.map.explored[y][x] = true;
+          }
+        }
+      }
+    }
+  }
+
+  private pushToast(text: string, color = '#f0e6d2'): void {
+    const id = `toast_${this.fxSeq++}`;
+    this.toasts = [{ id, text, color }, ...this.toasts].slice(0, 4);
+    this.emitHud();
+    window.setTimeout(() => {
+      this.toasts = this.toasts.filter((t) => t.id !== id);
+      this.emitHud();
+    }, 3400);
+  }
+
+  private addFloatingText(
+    wx: number,
+    wy: number,
+    z: number,
+    text: string,
+    color: string,
+    size = 15,
+    isCrit = false
+  ): void {
+    this.floatingTexts.push({
+      id: `ft_${this.fxSeq++}`,
+      wx: wx + (Math.random() - 0.5) * 0.35,
+      wy: wy + (Math.random() - 0.5) * 0.35,
+      z,
+      text,
+      color,
+      size,
+      age: 0,
+      maxAge: isCrit ? 1.05 : 0.85,
+      isCrit,
+    });
+  }
+
+  private spawnParticles(
+    wx: number,
+    wy: number,
+    z: number,
+    count: number,
+    color: string,
+    kind: Particle['kind'],
+    speedScale = 1,
+    outline?: string
+  ): void {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = (0.8 + Math.random() * 2.4) * speedScale;
+      this.particles.push({
+        wx,
+        wy,
+        z,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp,
+        vz: (70 + Math.random() * 140) * speedScale,
+        size: kind === 'bone' ? 5 + Math.random() * 4 : 3.5 + Math.random() * 3.5,
+        color,
+        outline,
+        age: 0,
+        maxAge: 0.35 + Math.random() * 0.45,
+        gravity: kind === 'ember' ? 40 : 420,
+        kind,
+      });
+    }
+  }
+
+  // === PUBLIC API FOR REACT HUD ===
+  public start(): void {
+    if (this.rafId !== null) return;
+    this.lastTs = performance.now();
+    const tick = (now: number) => {
+      const rawDt = (now - this.lastTs) / 1000;
+      this.lastTs = now;
+      const dt = Math.min(0.05, Math.max(0.001, rawDt));
+      this.update(dt);
+      this.render();
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  public destroy(): void {
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    this.unbindEvents();
+  }
+
+  public restartGame(): void {
+    sound.unlock();
+    this.initNewRun();
+    this.emitHud();
+  }
+
+  public switchCharacter(target?: CharacterId): void {
+    sound.unlock();
+    const next =
+      target ?? CHARACTER_ORDER[(CHARACTER_ORDER.indexOf(this.characterId) + 1) % CHARACTER_ORDER.length];
+    if (next === this.characterId) return;
+    const hpRatio = this.stats.maxHp > 0 ? this.hp / this.stats.maxHp : 1;
+    const mpRatio = this.stats.maxMp > 0 ? this.mp / this.stats.maxMp : 1;
+    this.characterId = next;
+    this.recomputeStats(false);
+    this.hp = Math.max(1, Math.round(this.stats.maxHp * hpRatio));
+    this.mp = Math.round(this.stats.maxMp * mpRatio);
+
+    const cfg = CHARACTERS[next];
+    this.spawnParticles(this.playerWx, this.playerWy, 28, 18, cfg.palette.slashPrimary, 'spark', 1.25, '#120d0a');
+    this.spawnParticles(this.playerWx, this.playerWy, 28, 12, cfg.palette.slashSpark, 'ember', 1.0);
+    sound.playEquip();
+    this.pushToast(`${cfg.name} · ${cfg.title}(으)로 교대했습니다!`, cfg.palette.slashPrimary);
+    this.emitHud();
+  }
+
+  public toggleInventory(force?: boolean): void {
+    sound.unlock();
+    this.inventoryOpen = force ?? !this.inventoryOpen;
+    if (this.inventoryOpen) {
+      this.unseenLootCount = 0;
+    }
+    this.emitHud();
+  }
+
+  public toggleLootLabels(): void {
+    this.showLootLabels = !this.showLootLabels;
+    this.emitHud();
+  }
+
+  public toggleMinimap(): void {
+    this.showMinimap = !this.showMinimap;
+    this.emitHud();
+  }
+
+  public toggleMute(): void {
+    sound.setMuted(!sound.muted);
+    this.emitHud();
+  }
+
+  public triggerSkill1(): void {
+    sound.unlock();
+    if (this.playerDead) return;
+    const target = this.getSkillAimWorld(4.4);
+    this.castSkill1(target.wx, target.wy);
+  }
+
+  public triggerSkill2(): void {
+    sound.unlock();
+    if (this.playerDead) return;
+    const target = this.getSkillAimWorld(7.0, true);
+    this.castSkill2(target.wx, target.wy);
+  }
+
+  public drinkHpPotion(): void {
+    sound.unlock();
+    if (this.playerDead || this.hpPotions <= 0 || this.hp >= this.stats.maxHp) return;
+    this.hpPotions--;
+    const heal = Math.round(this.stats.maxHp * 0.48);
+    this.hp = Math.min(this.stats.maxHp, this.hp + heal);
+    sound.playPotion();
+    this.addFloatingText(this.playerWx, this.playerWy, 72, `+${heal} HP`, '#ff6666', 16);
+    this.spawnParticles(this.playerWx, this.playerWy, 24, 10, '#e32b32', 'ember', 0.8);
+    this.emitHud();
+  }
+
+  public drinkMpPotion(): void {
+    sound.unlock();
+    if (this.playerDead || this.mpPotions <= 0 || this.mp >= this.stats.maxMp) return;
+    this.mpPotions--;
+    const gain = Math.round(this.stats.maxMp * 0.55);
+    this.mp = Math.min(this.stats.maxMp, this.mp + gain);
+    sound.playPotion();
+    this.addFloatingText(this.playerWx, this.playerWy, 72, `+${gain} MP`, '#5ca2ff', 16);
+    this.spawnParticles(this.playerWx, this.playerWy, 24, 10, '#2a7dff', 'ember', 0.8);
+    this.emitHud();
+  }
+
+  public summonWave(): void {
+    sound.unlock();
+    if (this.playerDead) return;
+    const spawned = spawnWaveNearPlayer(this.map, this.playerWx, this.playerWy, this.level, this.monsters);
+    this.monsters.push(...spawned);
+    for (const m of spawned) {
+      this.spawnParticles(m.wx, m.wy, 20, 12, '#ff6414', 'ember', 1.1);
+    }
+    sound.playAoeCast();
+    this.pushToast(`심연의 무리 ${spawned.length}마리가 소환되었습니다!`, '#ff8a24');
+    this.emitHud();
+  }
+
+  public equipItem(itemId: string): void {
+    sound.unlock();
+    const idx = this.inventory.findIndex((i) => i.id === itemId);
+    if (idx === -1) return;
+    const item = { ...this.inventory[idx], isNew: false };
+    const prev = this.equipped[item.slot];
+    this.inventory.splice(idx, 1);
+    if (prev) {
+      this.inventory.splice(idx, 0, { ...prev, isNew: false });
+    }
+    this.equipped[item.slot] = item;
+    this.recomputeStats(false);
+    sound.playEquip();
+    this.pushToast(`[${RARITY_LABEL[item.rarity]}] ${item.name} 장착 완료`, RARITY_COLOR[item.rarity]);
+    this.emitHud();
+  }
+
+  public unequipSlot(slot: EquipSlot): void {
+    sound.unlock();
+    const item = this.equipped[slot];
+    if (!item) return;
+    if (this.inventory.length >= MAX_INVENTORY) {
+      this.pushToast('가방이 가득 찼습니다!', '#ff5959');
+      return;
+    }
+    delete this.equipped[slot];
+    this.inventory.push({ ...item, isNew: false });
+    this.recomputeStats(false);
+    sound.playEquip();
+    this.emitHud();
+  }
+
+  public salvageItem(itemId: string): void {
+    sound.unlock();
+    const idx = this.inventory.findIndex((i) => i.id === itemId);
+    if (idx === -1) return;
+    const [removed] = this.inventory.splice(idx, 1);
+    this.gold += removed.sellValue;
+    sound.playGold();
+    this.pushToast(`${removed.name} 분해 (+${removed.sellValue} 골드)`, '#f5d442');
+    this.emitHud();
+  }
+
+  public autoEquipBest(): void {
+    sound.unlock();
+    let changed = 0;
+    const slots: EquipSlot[] = ['weapon', 'armor', 'helm', 'boots', 'ring', 'amulet'];
+    for (const slot of slots) {
+      const candidates = this.inventory.filter((i) => i.slot === slot);
+      if (candidates.length === 0) continue;
+      candidates.sort((a, b) => b.powerScore - a.powerScore);
+      const best = candidates[0];
+      const cur = this.equipped[slot];
+      if (!cur || best.powerScore > cur.powerScore) {
+        this.equipItem(best.id);
+        changed++;
+      }
+    }
+    if (changed === 0) {
+      this.pushToast('현재 장착한 장비가 이미 최적입니다.', '#d4c8b2');
+    } else {
+      this.pushToast(`최적 장비 ${changed}건을 자동 장착했습니다!`, '#f5d442');
+    }
+    this.emitHud();
+  }
+
+  public salvageNormals(): void {
+    sound.unlock();
+    const normals = this.inventory.filter((i) => i.rarity === 'normal');
+    if (normals.length === 0) {
+      this.pushToast('분해할 일반 등급 장비가 없습니다.', '#d4c8b2');
+      return;
+    }
+    const totalGold = normals.reduce((sum, i) => sum + i.sellValue, 0);
+    this.inventory = this.inventory.filter((i) => i.rarity !== 'normal');
+    this.gold += totalGold;
+    sound.playGold();
+    this.pushToast(`일반 장비 ${normals.length}개 분해 완료 (+${totalGold} 골드)`, '#f5d442');
+    this.emitHud();
+  }
+
+  // === INPUT HANDLING ===
+  private handleResize = (): void => {
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const parent = this.canvas.parentElement;
+    this.viewW = Math.max(1, parent?.clientWidth || window.innerWidth);
+    this.viewH = Math.max(1, parent?.clientHeight || window.innerHeight);
+
+    if (this.viewW >= 900 && this.viewH >= 540) {
+      this.worldZoom = 1.0;
+    } else if (this.viewW < 600) {
+      this.worldZoom = clamp(this.viewW / 540, 0.65, 0.82);
+    } else {
+      this.worldZoom = clamp(Math.min(this.viewW / 860, this.viewH / 540), 0.68, 0.92);
+    }
+
+    this.virtualW = this.viewW / this.worldZoom;
+    this.virtualH = this.viewH / this.worldZoom;
+
+    this.canvas.width = Math.round(this.viewW * this.dpr);
+    this.canvas.height = Math.round(this.viewH * this.dpr);
+    this.ctx.setTransform(this.dpr * this.worldZoom, 0, 0, this.dpr * this.worldZoom, 0, 0);
+  };
+
+  private handlePrimaryDown(sx: number, sy: number): void {
+    // Shift + Left-Click attacks immediately in place
+    if (this.isShiftDown) {
+      const world = screenToWorld(sx, sy, this.camWx, this.camWy, this.virtualW, this.virtualH);
+      this.castSkill1(world.wx, world.wy);
+      return;
+    }
+
+    // 1. PRIORITY: Loot nameplate hit-test so items are effortlessly clickable/tappable
+    const clickedDrop = this.hitTestDrop(sx, sy);
+    if (clickedDrop) {
+      this.attackTargetId = null;
+      this.shrineTargetId = null;
+      if (dist2D(this.playerWx, this.playerWy, clickedDrop.wx, clickedDrop.wy) <= 2.4) {
+        this.pickupDrop(clickedDrop);
+        this.moveTarget = null;
+      } else {
+        this.pickupTargetId = clickedDrop.id;
+        this.moveTarget = { wx: clickedDrop.wx, wy: clickedDrop.wy };
+      }
+      this.ripples.push({ wx: clickedDrop.wx, wy: clickedDrop.wy, age: 0, maxAge: 0.45, color: '#f5d442' });
+      return;
+    }
+
+    // 2. Interactive shrine chest
+    const shrine = this.hitTestShrine(sx, sy);
+    if (shrine) {
+      this.attackTargetId = null;
+      this.pickupTargetId = null;
+      if (dist2D(this.playerWx, this.playerWy, shrine.wx, shrine.wy) <= 2.3) {
+        this.openShrine(shrine);
+      } else {
+        this.shrineTargetId = shrine.id;
+        this.moveTarget = { wx: shrine.wx, wy: shrine.wy };
+      }
+      return;
+    }
+
+    // 3. Monster attack target
+    const mon = this.hitTestMonster(sx, sy);
+    if (mon) {
+      this.pickupTargetId = null;
+      this.shrineTargetId = null;
+      this.attackTargetId = mon.id;
+      this.moveTarget = null;
+      this.ripples.push({ wx: mon.wx, wy: mon.wy, age: 0, maxAge: 0.4, color: '#ff383c' });
+      if (dist2D(this.playerWx, this.playerWy, mon.wx, mon.wy) <= 2.25) {
+        this.castSkill1(mon.wx, mon.wy);
+      }
+      return;
+    }
+
+    // 4. Tap/Click-to-move on ground
+    const world = screenToWorld(sx, sy, this.camWx, this.camWy, this.virtualW, this.virtualH);
+    this.attackTargetId = null;
+    this.pickupTargetId = null;
+    this.shrineTargetId = null;
+    this.moveTarget = { wx: clamp(world.wx, 1, this.map.width - 1), wy: clamp(world.wy, 1, this.map.height - 1) };
+    this.ripples.push({ wx: world.wx, wy: world.wy, age: 0, maxAge: 0.5, color: '#e3be78' });
+  }
+
+  private handleMouseMove = (e: MouseEvent): void => {
+    if (performance.now() - this.lastTouchTime < 450) return;
+    const rect = this.canvas.getBoundingClientRect();
+    this.mouseSx = (e.clientX - rect.left) / this.worldZoom;
+    this.mouseSy = (e.clientY - rect.top) / this.worldZoom;
+    this.hasMouseMoved = true;
+
+    for (const d of this.drops) {
+      if (d.screenRect) {
+        const r = d.screenRect;
+        d.hovered =
+          this.mouseSx >= r.x &&
+          this.mouseSx <= r.x + r.w &&
+          this.mouseSy >= r.y &&
+          this.mouseSy <= r.y + r.h;
+      } else {
+        d.hovered = false;
+      }
+    }
+
+    const m = this.hitTestMonster(this.mouseSx, this.mouseSy);
+    this.hoveredMonsterId = m ? m.id : null;
+  };
+
+  private handleMouseDown = (e: MouseEvent): void => {
+    if (performance.now() - this.lastTouchTime < 450) return;
+    sound.unlock();
+    if (this.playerDead) return;
+    const rect = this.canvas.getBoundingClientRect();
+    const sx = (e.clientX - rect.left) / this.worldZoom;
+    const sy = (e.clientY - rect.top) / this.worldZoom;
+    this.mouseSx = sx;
+    this.mouseSy = sy;
+    this.hasMouseMoved = true;
+
+    if (e.button === 2) {
+      const world = screenToWorld(sx, sy, this.camWx, this.camWy, this.virtualW, this.virtualH);
+      this.castSkill2(world.wx, world.wy);
+      return;
+    }
+
+    if (e.button !== 0) return;
+    this.isMouseDownLeft = true;
+    this.handlePrimaryDown(sx, sy);
+  };
+
+  private handleMouseUp = (): void => {
+    this.isMouseDownLeft = false;
+  };
+
+  private handleTouchStart = (e: TouchEvent): void => {
+    if (e.touches.length === 0) return;
+    e.preventDefault();
+    this.lastTouchTime = performance.now();
+    sound.unlock();
+    if (this.playerDead) return;
+
+    const touch = e.touches[0];
+    const rect = this.canvas.getBoundingClientRect();
+    const sx = (touch.clientX - rect.left) / this.worldZoom;
+    const sy = (touch.clientY - rect.top) / this.worldZoom;
+    this.mouseSx = sx;
+    this.mouseSy = sy;
+    this.hasMouseMoved = true;
+    this.isMouseDownLeft = true;
+    this.handlePrimaryDown(sx, sy);
+  };
+
+  private handleTouchMove = (e: TouchEvent): void => {
+    if (e.touches.length === 0) return;
+    e.preventDefault();
+    this.lastTouchTime = performance.now();
+    const touch = e.touches[0];
+    const rect = this.canvas.getBoundingClientRect();
+    this.mouseSx = (touch.clientX - rect.left) / this.worldZoom;
+    this.mouseSy = (touch.clientY - rect.top) / this.worldZoom;
+    this.hasMouseMoved = true;
+  };
+
+  private handleTouchEnd = (): void => {
+    this.lastTouchTime = performance.now();
+    this.isMouseDownLeft = false;
+  };
+
+  private handleContextMenu = (e: MouseEvent): void => {
+    e.preventDefault();
+  };
+
+  private handleKeyDown = (e: KeyboardEvent): void => {
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (e.key === 'Shift') this.isShiftDown = true;
+
+    const k = e.key.toLowerCase();
+    if (k === '1') {
+      e.preventDefault();
+      this.triggerSkill1();
+    } else if (k === '2') {
+      e.preventDefault();
+      this.triggerSkill2();
+    } else if (k === 'q') {
+      this.drinkHpPotion();
+    } else if (k === 'w') {
+      this.drinkMpPotion();
+    } else if (k === 'i' || k === 'b') {
+      this.toggleInventory();
+    } else if (k === 'c') {
+      this.switchCharacter();
+    } else if (k === 'alt') {
+      e.preventDefault();
+      this.toggleLootLabels();
+    } else if (k === 'tab') {
+      e.preventDefault();
+      this.toggleMinimap();
+    } else if (k === ' ') {
+      e.preventDefault();
+      this.triggerDash();
+    }
+  };
+
+  private handleKeyUp = (e: KeyboardEvent): void => {
+    if (e.key === 'Shift') this.isShiftDown = false;
+  };
+
+  private bindEvents(): void {
+    window.addEventListener('resize', this.handleResize);
+    window.addEventListener('orientationchange', this.handleResize);
+    window.visualViewport?.addEventListener('resize', this.handleResize);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.handleResize());
+      this.resizeObserver.observe(this.canvas.parentElement ?? this.canvas);
+    }
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('mouseup', this.handleMouseUp);
+    this.canvas.addEventListener('mousemove', this.handleMouseMove);
+    this.canvas.addEventListener('mousedown', this.handleMouseDown);
+    this.canvas.addEventListener('touchstart', this.handleTouchStart, { passive: false });
+    this.canvas.addEventListener('touchmove', this.handleTouchMove, { passive: false });
+    this.canvas.addEventListener('touchend', this.handleTouchEnd);
+    this.canvas.addEventListener('touchcancel', this.handleTouchEnd);
+    this.canvas.addEventListener('contextmenu', this.handleContextMenu);
+  }
+
+  private unbindEvents(): void {
+    window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('orientationchange', this.handleResize);
+    window.visualViewport?.removeEventListener('resize', this.handleResize);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('mouseup', this.handleMouseUp);
+    this.canvas.removeEventListener('mousemove', this.handleMouseMove);
+    this.canvas.removeEventListener('mousedown', this.handleMouseDown);
+    this.canvas.removeEventListener('touchstart', this.handleTouchStart);
+    this.canvas.removeEventListener('touchmove', this.handleTouchMove);
+    this.canvas.removeEventListener('touchend', this.handleTouchEnd);
+    this.canvas.removeEventListener('touchcancel', this.handleTouchEnd);
+    this.canvas.removeEventListener('contextmenu', this.handleContextMenu);
+  }
+
+  private hitTestDrop(sx: number, sy: number): GroundDrop | null {
+    const pad = this.worldZoom < 0.9 ? 6 : 2;
+    for (let i = this.drops.length - 1; i >= 0; i--) {
+      const d = this.drops[i];
+      if (d.screenRect) {
+        const r = d.screenRect;
+        if (sx >= r.x - pad && sx <= r.x + r.w + pad && sy >= r.y - pad && sy <= r.y + r.h + pad) {
+          return d;
+        }
+      }
+    }
+    for (let i = this.drops.length - 1; i >= 0; i--) {
+      const d = this.drops[i];
+      if (d.screenX !== undefined && d.screenY !== undefined) {
+        if (Math.hypot(sx - d.screenX, sy - (d.screenY - 10)) <= (this.worldZoom < 0.9 ? 30 : 22)) {
+          return d;
+        }
+      }
+    }
+    return null;
+  }
+
+  private hitTestShrine(sx: number, sy: number): DungeonShrine | null {
+    for (const sh of this.map.shrines) {
+      if (sh.used) continue;
+      const p = worldToScreen(sh.wx, sh.wy, this.camWx, this.camWy, this.virtualW, this.virtualH, 12);
+      if (Math.hypot(sx - p.x, sy - p.y) <= (this.worldZoom < 0.9 ? 44 : 34)) {
+        return sh;
+      }
+    }
+    return null;
+  }
+
+  private hitTestMonster(sx: number, sy: number): Monster | null {
+    let best: Monster | null = null;
+    let bestDist = Infinity;
+    for (const m of this.monsters) {
+      if (m.dead) continue;
+      const p = worldToScreen(m.wx, m.wy, this.camWx, this.camWy, this.virtualW, this.virtualH, m.isBoss ? 48 : 30);
+      const hitR = (m.isBoss ? 58 : m.isElite ? 42 : 34) + (this.worldZoom < 0.9 ? 10 : 0);
+      const d = Math.hypot(sx - p.x, sy - p.y);
+      if (d <= hitR && d < bestDist) {
+        best = m;
+        bestDist = d;
+      }
+    }
+    return best;
+  }
+
+  private getNearestMonster(maxRange: number): Monster | null {
+    let nearest: Monster | null = null;
+    let bestD = maxRange;
+    for (const m of this.monsters) {
+      if (m.dead) continue;
+      const d = dist2D(this.playerWx, this.playerWy, m.wx, m.wy);
+      if (d < bestD) {
+        bestD = d;
+        nearest = m;
+      }
+    }
+    return nearest;
+  }
+
+  private getSkillAimWorld(nearestRange: number, preferEnemy = false): { wx: number; wy: number } {
+    const nearest = this.getNearestMonster(nearestRange);
+    if (this.hasMouseMoved && !preferEnemy) {
+      return screenToWorld(this.mouseSx, this.mouseSy, this.camWx, this.camWy, this.virtualW, this.virtualH);
+    }
+    if (this.hasMouseMoved && preferEnemy) {
+      const world = screenToWorld(this.mouseSx, this.mouseSy, this.camWx, this.camWy, this.virtualW, this.virtualH);
+      if (dist2D(this.playerWx, this.playerWy, world.wx, world.wy) > 0.9) {
+        return world;
+      }
+    }
+    if (nearest) {
+      return { wx: nearest.wx, wy: nearest.wy };
+    }
+    return {
+      wx: this.playerWx + Math.cos(this.playerFacing) * 2.2,
+      wy: this.playerWy + Math.sin(this.playerFacing) * 2.2,
+    };
+  }
+
+  // === MOBILE TWIN-STICK APIS ===
+  public setJoystickVector(nx: number, ny: number): void {
+    const mag = Math.hypot(nx, ny);
+    if (mag <= 0.08) {
+      this.joyX = 0;
+      this.joyY = 0;
+      return;
+    }
+    const clamped = Math.min(1, mag);
+    this.joyX = (nx / mag) * clamped;
+    this.joyY = (ny / mag) * clamped;
+    this.moveTarget = null;
+    this.attackTargetId = null;
+    this.pickupTargetId = null;
+    this.shrineTargetId = null;
+  }
+
+  public triggerMobileAttack(): void {
+    sound.unlock();
+    if (this.playerDead) return;
+    const nearest = this.getNearestMonster(4.8);
+    if (nearest) {
+      const d = dist2D(this.playerWx, this.playerWy, nearest.wx, nearest.wy);
+      this.hoveredMonsterId = nearest.id;
+      if (d <= 2.55 + nearest.radius) {
+        this.castSkill1(nearest.wx, nearest.wy);
+      } else if (Math.hypot(this.joyX, this.joyY) <= 0.08) {
+        this.attackTargetId = nearest.id;
+        this.moveTarget = { wx: nearest.wx, wy: nearest.wy };
+        this.castSkill1(nearest.wx, nearest.wy);
+      } else {
+        this.castSkill1(nearest.wx, nearest.wy);
+      }
+      return;
+    }
+    this.castSkill1(
+      this.playerWx + Math.cos(this.playerFacing) * 2.2,
+      this.playerWy + Math.sin(this.playerFacing) * 2.2
+    );
+  }
+
+  public triggerMobileSkill2(): void {
+    sound.unlock();
+    if (this.playerDead) return;
+    const nearest = this.getNearestMonster(6.2);
+    if (nearest) {
+      this.hoveredMonsterId = nearest.id;
+      this.castSkill2(nearest.wx, nearest.wy);
+      return;
+    }
+    this.castSkill2(
+      this.playerWx + Math.cos(this.playerFacing) * 2.4,
+      this.playerWy + Math.sin(this.playerFacing) * 2.4
+    );
+  }
+
+  public pickupNearestLoot(): void {
+    sound.unlock();
+    if (this.playerDead) return;
+    let bestShrine: DungeonShrine | null = null;
+    let bestShrineDist = 2.6;
+    for (const sh of this.map.shrines) {
+      if (sh.used) continue;
+      const d = dist2D(this.playerWx, this.playerWy, sh.wx, sh.wy);
+      if (d < bestShrineDist) {
+        bestShrineDist = d;
+        bestShrine = sh;
+      }
+    }
+    if (bestShrine) {
+      this.openShrine(bestShrine);
+      return;
+    }
+
+    let bestDrop: GroundDrop | null = null;
+    let bestDropDist = 8.5;
+    for (const dr of this.drops) {
+      const d = dist2D(this.playerWx, this.playerWy, dr.wx, dr.wy);
+      if (d < bestDropDist) {
+        bestDropDist = d;
+        bestDrop = dr;
+      }
+    }
+    if (!bestDrop) {
+      this.pushToast('주변에 획득할 전리품이 없습니다.', '#b4a790');
+      return;
+    }
+    if (bestDropDist <= 2.6) {
+      this.pickupDrop(bestDrop);
+      this.moveTarget = null;
+    } else {
+      this.pickupTargetId = bestDrop.id;
+      this.attackTargetId = null;
+      this.moveTarget = { wx: bestDrop.wx, wy: bestDrop.wy };
+      this.ripples.push({ wx: bestDrop.wx, wy: bestDrop.wy, age: 0, maxAge: 0.45, color: '#f5d442' });
+    }
+  }
+
+  // === SKILLS ===
+  public triggerDash(): void {
+    sound.unlock();
+    if (this.playerDead || this.dashCd > 0) return;
+    let dx = 0;
+    let dy = 0;
+    if (Math.hypot(this.joyX, this.joyY) > 0.1) {
+      dx = this.joyX + this.joyY;
+      dy = this.joyY - this.joyX;
+    } else {
+      const aim = this.getSkillAimWorld(4);
+      dx = aim.wx - this.playerWx;
+      dy = aim.wy - this.playerWy;
+    }
+    const len = Math.hypot(dx, dy) || 1;
+    this.playerFacing = Math.atan2(dy, dx);
+    this.dashVx = (dx / len) * 14.5;
+    this.dashVy = (dy / len) * 14.5;
+    this.dashTimer = 0.18;
+    this.dashCd = 1.9;
+    this.afterimageTimer = 0;
+    sound.playSlash(false);
+    const pal = CHARACTERS[this.characterId].palette;
+    this.spawnAfterimage(pal.slashPrimary, 0.34);
+    this.spawnParticles(this.playerWx, this.playerWy, 22, 14, pal.slashPrimary, 'flame', 0.95);
+    this.spawnParticles(this.playerWx, this.playerWy, 22, 10, pal.slashSpark, 'glow_spark', 1.1);
+  }
+
+  private spawnAfterimage(color: string, maxAge = 0.28): void {
+    const pose = computeHeroinePose({
+      facing: this.playerFacing,
+      isMoving: this.isMoving,
+      moveTime: this.moveAnimTime,
+      attackSwing: this.attackSwing,
+      comboStep: this.comboStep,
+    });
+    this.afterimages.push({
+      spriteKey: this.characterId,
+      wx: this.playerWx,
+      wy: this.playerWy,
+      dirX: pose.dirX,
+      tilt: pose.tilt,
+      scaleX: pose.scaleX,
+      scaleY: pose.scaleY,
+      hopY: pose.hopY,
+      color,
+      age: 0,
+      maxAge,
+      drawSize: pose.drawSize,
+    });
+  }
+
+  private spawnGroundCrack(wx: number, wy: number, radius: number, color: string, coreColor: string, maxAge = 2.6): void {
+    this.groundCracks.push({
+      id: `crk_${this.fxSeq++}`,
+      wx,
+      wy,
+      radius,
+      color,
+      coreColor,
+      age: 0,
+      maxAge,
+      seed: Math.random() * 10000,
+    });
+    if (this.groundCracks.length > 14) {
+      this.groundCracks.shift();
+    }
+  }
+
+  private triggerHitStop(duration: number, shakePower: number, angle = Math.random() * Math.PI * 2): void {
+    this.shakeAngle = angle;
+    this.screenShake = Math.max(this.screenShake, shakePower);
+    if (this.hitStopCooldown <= 0) {
+      this.hitStopTimer = Math.max(this.hitStopTimer, duration);
+      this.hitStopCooldown = 0.13;
+    }
+  }
+
+  private castSkill1(tx: number, ty: number): void {
+    const cfg = CHARACTERS[this.characterId];
+    if (this.skill1Cd > 0) return;
+
+    const ang = Math.atan2(ty - this.playerWy, tx - this.playerWx);
+    this.playerFacing = ang;
+    this.skill1Cd = cfg.skills.skill1.cooldown;
+    this.attackSwing = 1.0;
+    this.comboStep = (this.comboStep + 1) % 3;
+
+    // Spawn tinted sword-swing afterimage ghost
+    this.spawnAfterimage(cfg.palette.slashPrimary, 0.25);
+
+    const radius = 2.55;
+    const arc = Math.PI * 0.90;
+    this.slashes.push({
+      id: `sl_${this.fxSeq++}`,
+      characterId: this.characterId,
+      wx: this.playerWx,
+      wy: this.playerWy,
+      angle: ang,
+      radius,
+      arc,
+      age: 0,
+      duration: 0.24,
+      comboStep: this.comboStep,
+    });
+
+    // Subtle forward lunge ghost particles
+    this.spawnParticles(
+      this.playerWx + Math.cos(ang) * 0.9,
+      this.playerWy + Math.sin(ang) * 0.9,
+      26,
+      7,
+      cfg.palette.slashSecondary,
+      'glow_spark',
+      1.0
+    );
+
+    let hits = 0;
+    let anyCrit = false;
+    for (const m of this.monsters) {
+      if (m.dead) continue;
+      const d = dist2D(this.playerWx, this.playerWy, m.wx, m.wy);
+      if (d <= radius + m.radius) {
+        const toMon = Math.atan2(m.wy - this.playerWy, m.wx - this.playerWx);
+        if (d <= 1.25 || Math.abs(angleDiff(ang, toMon)) <= arc * 0.6) {
+          const isCrit = Math.random() < this.stats.critRate + (this.characterId === 'edel' ? 0.15 : 0);
+          if (isCrit) anyCrit = true;
+          const mult = isCrit ? 1.85 : 1.0;
+          const dmg = Math.max(8, Math.round((this.stats.atk * (0.95 + Math.random() * 0.22) - m.def * 0.45) * mult));
+          this.damageMonster(m, dmg, isCrit, ang);
+          hits++;
+        }
+      }
+    }
+
+    if (hits > 0) {
+      this.mp = Math.min(this.stats.maxMp, this.mp + hits * 7);
+      if (this.stats.lifeOnHit > 0) {
+        this.hp = Math.min(this.stats.maxHp, this.hp + hits * this.stats.lifeOnHit);
+      }
+      this.triggerHitStop(anyCrit ? 0.05 : 0.04, anyCrit ? 9.5 : 5.2, ang);
+      if (anyCrit) {
+        this.spawnGroundCrack(
+          this.playerWx + Math.cos(ang) * 1.45,
+          this.playerWy + Math.sin(ang) * 1.45,
+          1.15,
+          cfg.palette.slashPrimary,
+          '#fff0a8',
+          1.9
+        );
+      }
+    }
+    sound.playSlash(anyCrit);
+  }
+
+  private castSkill2(tx: number, ty: number): void {
+    const cfg = CHARACTERS[this.characterId];
+    if (this.skill2Cd > 0) return;
+    if (this.mp < cfg.skills.skill2.manaCost) {
+      this.lowManaFlash = 0.65;
+      this.pushToast('마나가 부족합니다! (근접 베기로 회복 / [W] 마나 물약)', '#5ca2ff');
+      return;
+    }
+
+    const dx = tx - this.playerWx;
+    const dy = ty - this.playerWy;
+    const d = Math.hypot(dx, dy);
+    const maxCastRange = 6.2;
+    const cx = d > maxCastRange ? this.playerWx + (dx / d) * maxCastRange : tx;
+    const cy = d > maxCastRange ? this.playerWy + (dy / d) * maxCastRange : ty;
+
+    this.playerFacing = Math.atan2(cy - this.playerWy, cx - this.playerWx);
+    this.mp -= cfg.skills.skill2.manaCost;
+    this.skill2Cd = cfg.skills.skill2.cooldown;
+
+    this.cutIn = {
+      characterId: this.characterId,
+      skillName: cfg.skills.skill2.name,
+      active: true,
+      key: this.cutInSeq++,
+    };
+    this.cutInTimer = 0.72;
+    this.spawnAfterimage(cfg.palette.slashSpark, 0.35);
+
+    this.aoes.push({
+      id: `aoe_${this.fxSeq++}`,
+      characterId: this.characterId,
+      wx: cx,
+      wy: cy,
+      radius: this.characterId === 'edel' ? 2.75 : 2.65,
+      age: 0,
+      duration: 1.35,
+      hitsTriggered: 0,
+      maxHits: 3,
+      nextHitAt: 0.08,
+      damagePerHit: Math.round(this.stats.atk * 1.18),
+    });
+
+    sound.playAoeCast();
+    this.screenShake = Math.max(this.screenShake, 9.0);
+    this.emitHud();
+  }
+
+  private damageMonster(m: Monster, dmg: number, isCrit: boolean, pushAngle?: number): void {
+    m.hp -= dmg;
+    m.hitFlash = 0.16;
+
+    // Smooth physical knockback impulse weighted by monster class
+    if (pushAngle !== undefined) {
+      const kbMult = m.isBoss ? 0.18 : m.kind === 'hell_demon' ? 0.65 : 1.0;
+      const kbSpeed = (isCrit ? 8.2 : 5.4) * kbMult;
+      m.knockVx += Math.cos(pushAngle) * kbSpeed;
+      m.knockVy += Math.sin(pushAngle) * kbSpeed;
+    }
+
+    const pal = CHARACTERS[this.characterId].palette;
+    this.addFloatingText(
+      m.wx,
+      m.wy,
+      m.isBoss ? 110 : 76,
+      isCrit ? `${dmg}!` : `${dmg}`,
+      isCrit ? '#ffb838' : '#fff5e0',
+      isCrit ? 24 : 17,
+      isCrit
+    );
+    this.impactFlashes.push({
+      wx: m.wx,
+      wy: m.wy,
+      z: m.isBoss ? 56 : 36,
+      color: isCrit ? '#ff9d24' : pal.slashPrimary,
+      size: isCrit ? 34 : 22,
+      age: 0,
+      maxAge: isCrit ? 0.22 : 0.16,
+    });
+    this.spawnParticles(m.wx, m.wy, 30, isCrit ? 11 : 6, isCrit ? pal.slashSpark : pal.slashPrimary, 'glow_spark', isCrit ? 1.35 : 0.95);
+    this.spawnParticles(m.wx, m.wy, 24, isCrit ? 6 : 3, pal.slashPrimary, 'flame', isCrit ? 1.0 : 0.72);
+    sound.playHit(isCrit);
+
+    if (m.hp <= 0 && !m.dead) {
+      this.killMonster(m);
+    }
+  }
+
+  private killMonster(m: Monster): void {
+    m.dead = true;
+    m.deathTimer = 0;
+    this.kills++;
+    sound.playMonsterDeath(m.isBoss);
+    this.spawnParticles(m.wx, m.wy, 26, m.isBoss ? 36 : 16, m.kind.startsWith('skeleton') ? '#e3dac9' : '#c92a2a', 'bone', m.isBoss ? 1.55 : 1.0, '#120c0a');
+    this.spawnParticles(m.wx, m.wy, 16, m.isBoss ? 24 : 10, '#ff7b00', 'flame', m.isBoss ? 1.6 : 1.0);
+    this.particles.push({
+      wx: m.wx,
+      wy: m.wy,
+      z: 6,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      size: m.isBoss ? 58 : 28,
+      color: m.isBoss ? '#ff8a24' : '#ff6414',
+      age: 0,
+      maxAge: 0.42,
+      gravity: 0,
+      kind: 'shockring',
+    });
+
+    // Award XP
+    this.gainXp(m.xpValue);
+
+    // Drop Diablo 2 loot
+    const dropped = rollMonsterDrops(m, this.level);
+    let bestRarity: 'normal' | 'magic' | 'rare' | 'unique' | null = null;
+    for (const d of dropped) {
+      this.drops.push(d);
+      if (d.kind === 'item' && d.item) {
+        const order = { normal: 1, magic: 2, rare: 3, unique: 4 };
+        if (!bestRarity || order[d.item.rarity] > order[bestRarity]) {
+          bestRarity = d.item.rarity;
+        }
+        if (d.item.rarity === 'unique') {
+          this.pushToast(`★ 유니크 드랍! [${d.item.name}]`, RARITY_COLOR.unique);
+        }
+      }
+    }
+    if (bestRarity) {
+      sound.playDrop(bestRarity);
+    }
+
+    if (m.isBoss) {
+      this.bossDefeated = true;
+      this.screenShake = 14;
+      this.pushToast('★ 타락한 심문관 벨리알을 토벌했습니다! 전리품을 획득하세요!', '#ff8a24');
+    }
+
+    if (this.attackTargetId === m.id) this.attackTargetId = null;
+  }
+
+  private gainXp(amount: number): void {
+    this.xp += amount;
+    while (this.xp >= this.xpToNext) {
+      this.xp -= this.xpToNext;
+      this.level++;
+      this.xpToNext = Math.round(this.xpToNext * 1.42);
+      this.recomputeStats(true);
+      sound.playLevelUp();
+      this.spawnParticles(this.playerWx, this.playerWy, 30, 26, '#f5d442', 'spark', 1.4, '#120c08');
+      this.addFloatingText(this.playerWx, this.playerWy, 88, `LEVEL UP! LV.${this.level}`, '#f5d442', 20, true);
+      this.pushToast(`레벨 업! LV.${this.level} 달성 (체력·마나 완전 회복)`, '#f5d442');
+    }
+  }
+
+  private openShrine(sh: DungeonShrine): void {
+    if (sh.used) return;
+    sh.used = true;
+    const loot = rollShrineDrops(sh.wx, sh.wy, this.level);
+    this.drops.push(...loot);
+    sound.playDrop('rare');
+    this.spawnParticles(sh.wx, sh.wy, 22, 18, '#f5d442', 'spark', 1.15);
+    this.pushToast(`${sh.label}에서 고귀한 전리품이 쏟아졌습니다!`, '#f5d442');
+    this.shrineTargetId = null;
+    this.moveTarget = null;
+  }
+
+  private pickupDrop(drop: GroundDrop): void {
+    const idx = this.drops.findIndex((d) => d.id === drop.id);
+    if (idx === -1) return;
+
+    if (drop.kind === 'gold') {
+      const amt = drop.goldAmount ?? 0;
+      this.gold += amt;
+      this.drops.splice(idx, 1);
+      sound.playGold();
+      this.addFloatingText(this.playerWx, this.playerWy, 66, `+${amt} G`, '#f5d442', 15);
+    } else if (drop.kind === 'potion_hp') {
+      this.hpPotions++;
+      this.drops.splice(idx, 1);
+      sound.playPotion();
+      this.addFloatingText(this.playerWx, this.playerWy, 66, '생명력 물약 +1', '#ff6b6b', 14);
+    } else if (drop.kind === 'potion_mp') {
+      this.mpPotions++;
+      this.drops.splice(idx, 1);
+      sound.playPotion();
+      this.addFloatingText(this.playerWx, this.playerWy, 66, '마나 물약 +1', '#6ba8ff', 14);
+    } else if (drop.kind === 'item' && drop.item) {
+      if (this.inventory.length >= MAX_INVENTORY) {
+        this.pushToast('인벤토리가 가득 찼습니다! [I]에서 장비를 분해하세요.', '#ff5959');
+        this.pickupTargetId = null;
+        return;
+      }
+      this.inventory.push(drop.item);
+      if (!this.inventoryOpen) this.unseenLootCount++;
+      this.drops.splice(idx, 1);
+      sound.playEquip();
+      this.addFloatingText(this.playerWx, this.playerWy, 72, drop.item.name, RARITY_COLOR[drop.item.rarity], 14);
+      this.pushToast(
+        `획득: [${RARITY_LABEL[drop.item.rarity]}] ${drop.item.name} ([I] 인벤토리에서 장착)`,
+        RARITY_COLOR[drop.item.rarity]
+      );
+    }
+    this.pickupTargetId = null;
+    this.emitHud();
+  }
+
+  // === UPDATE LOOP ===
+  private update(dt: number): void {
+    this.simTime += dt;
+
+    // Timers (always tick even during hit-stop)
+    this.skill1Cd = Math.max(0, this.skill1Cd - dt);
+    this.skill2Cd = Math.max(0, this.skill2Cd - dt);
+    this.dashCd = Math.max(0, this.dashCd - dt);
+    this.hitStopCooldown = Math.max(0, this.hitStopCooldown - dt);
+    this.lowManaFlash = Math.max(0, this.lowManaFlash - dt);
+    this.screenShake = Math.max(0, this.screenShake - dt * 30);
+
+    // Hit-stop freeze (~0.04-0.05s): freeze actor motion/physics while impact flashes & shake vibrate crisply
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
+      for (const fl of this.impactFlashes) fl.age += dt;
+      this.impactFlashes = this.impactFlashes.filter((fl) => fl.age < fl.maxAge);
+      return;
+    }
+
+    this.hitFlash = Math.max(0, this.hitFlash - dt);
+    if (this.attackSwing > 0) {
+      this.attackSwing = Math.max(0, this.attackSwing - dt * 5.2);
+    }
+    if (this.cutInTimer > 0) {
+      this.cutInTimer -= dt;
+      if (this.cutInTimer <= 0) {
+        this.cutIn = null;
+        this.emitHud();
+      }
+    }
+
+    // Passive MP & gentle HP regeneration
+    if (!this.playerDead) {
+      this.mp = Math.min(this.stats.maxMp, this.mp + 5.2 * dt);
+      this.hp = Math.min(this.stats.maxHp, this.hp + 1.8 * dt);
+    }
+
+    // Hold left click / touch updates ground move cursor smoothly (unless joystick is steering)
+    const joyActive = Math.hypot(this.joyX, this.joyY) > 0.08;
+    if (
+      this.isMouseDownLeft &&
+      !joyActive &&
+      !this.playerDead &&
+      !this.attackTargetId &&
+      !this.pickupTargetId &&
+      !this.shrineTargetId
+    ) {
+      const world = screenToWorld(this.mouseSx, this.mouseSy, this.camWx, this.camWy, this.virtualW, this.virtualH);
+      this.moveTarget = { wx: clamp(world.wx, 1, this.map.width - 1), wy: clamp(world.wy, 1, this.map.height - 1) };
+    }
+
+    this.updatePlayerMovement(dt);
+    this.updateMonsters(dt);
+    this.updateAoes(dt);
+    this.updateProjectiles(dt);
+    this.updateDrops(dt);
+    this.updateVfx(dt);
+
+    // Auto-reinforce endless dungeon loop if almost empty
+    const aliveCount = this.monsters.filter((m) => !m.dead).length;
+    if (aliveCount < 4 && !this.playerDead) {
+      this.autoWaveTimer += dt;
+      if (this.autoWaveTimer > 4.5) {
+        this.autoWaveTimer = 0;
+        const more = spawnWaveNearPlayer(this.map, this.playerWx, this.playerWy, this.level, this.monsters);
+        this.monsters.push(...more);
+      }
+    } else {
+      this.autoWaveTimer = 0;
+    }
+
+    // Smooth camera follow
+    this.camWx += (this.playerWx - this.camWx) * Math.min(1, dt * 8.5);
+    this.camWy += (this.playerWy - this.camWy) * Math.min(1, dt * 8.5);
+
+    this.revealFog(this.playerWx, this.playerWy, 8);
+
+    // Ambient torch embers
+    if (Math.random() < dt * 20) {
+      const t = this.map.torches[Math.floor(Math.random() * this.map.torches.length)];
+      if (dist2D(t.wx, t.wy, this.camWx, this.camWy) < 12) {
+        this.particles.push({
+          wx: t.wx + (Math.random() - 0.5) * 0.25,
+          wy: t.wy + (Math.random() - 0.5) * 0.25,
+          z: 36,
+          vx: (Math.random() - 0.5) * 0.45,
+          vy: (Math.random() - 0.5) * 0.45,
+          vz: 48 + Math.random() * 34,
+          size: 2.4 + Math.random() * 2.0,
+          color: Math.random() > 0.35 ? '#ff9824' : '#ffe066',
+          age: 0,
+          maxAge: 0.9 + Math.random() * 0.7,
+          gravity: -18,
+          kind: 'ember',
+        });
+      }
+    }
+
+    this.hudEmitAccum += dt;
+    if (this.hudEmitAccum >= 0.08) {
+      this.hudEmitAccum = 0;
+      this.emitHud();
+    }
+  }
+
+  private updatePlayerMovement(dt: number): void {
+    if (this.playerDead) {
+      this.isMoving = false;
+      return;
+    }
+
+    // Apply decaying knockback recoil on player
+    if (Math.abs(this.playerKnockVx) > 0.05 || Math.abs(this.playerKnockVy) > 0.05) {
+      const kb = moveWithSlide(this.map, this.playerWx, this.playerWy, this.playerKnockVx * dt, this.playerKnockVy * dt, 0.3);
+      this.playerWx = kb.wx;
+      this.playerWy = kb.wy;
+      const damp = Math.exp(-14 * dt);
+      this.playerKnockVx *= damp;
+      this.playerKnockVy *= damp;
+    }
+
+    if (this.dashTimer > 0) {
+      this.dashTimer -= dt;
+      this.afterimageTimer -= dt;
+      const res = moveWithSlide(this.map, this.playerWx, this.playerWy, this.dashVx * dt, this.dashVy * dt, 0.3);
+      this.playerWx = res.wx;
+      this.playerWy = res.wy;
+      this.isMoving = true;
+      this.moveAnimTime += dt * 1.65;
+      if (this.afterimageTimer <= 0) {
+        this.afterimageTimer = 0.036;
+        const pal = CHARACTERS[this.characterId].palette;
+        this.spawnAfterimage(pal.slashPrimary, 0.28);
+      }
+      return;
+    }
+
+    // Handle active pickup target
+    if (this.pickupTargetId) {
+      const drop = this.drops.find((d) => d.id === this.pickupTargetId);
+      if (!drop) {
+        this.pickupTargetId = null;
+      } else if (dist2D(this.playerWx, this.playerWy, drop.wx, drop.wy) <= 1.75) {
+        this.pickupDrop(drop);
+        this.moveTarget = null;
+        this.isMoving = false;
+        return;
+      } else {
+        this.moveTarget = { wx: drop.wx, wy: drop.wy };
+      }
+    }
+
+    // Handle shrine target
+    if (this.shrineTargetId) {
+      const sh = this.map.shrines.find((s) => s.id === this.shrineTargetId);
+      if (!sh || sh.used) {
+        this.shrineTargetId = null;
+      } else if (dist2D(this.playerWx, this.playerWy, sh.wx, sh.wy) <= 1.9) {
+        this.openShrine(sh);
+        this.isMoving = false;
+        return;
+      } else {
+        this.moveTarget = { wx: sh.wx, wy: sh.wy };
+      }
+    }
+
+    // Handle monster chase & auto-slash
+    if (this.attackTargetId) {
+      const mon = this.monsters.find((m) => m.id === this.attackTargetId && !m.dead);
+      if (!mon) {
+        this.attackTargetId = null;
+      } else {
+        const d = dist2D(this.playerWx, this.playerWy, mon.wx, mon.wy);
+        if (d <= 2.1) {
+          this.isMoving = false;
+          this.moveTarget = null;
+          this.castSkill1(mon.wx, mon.wy);
+          return;
+        }
+        this.moveTarget = { wx: mon.wx, wy: mon.wy };
+      }
+    }
+
+    // Virtual joystick movement (maps screen x,y to exact 2:1 isometric world direction)
+    const joyMag = Math.hypot(this.joyX, this.joyY);
+    if (joyMag > 0.08) {
+      const rawWx = this.joyX + this.joyY;
+      const rawWy = this.joyY - this.joyX;
+      const len = Math.hypot(rawWx, rawWy) || 1;
+      const speed = this.stats.moveSpeed * Math.min(1, joyMag) * dt;
+      this.playerFacing = Math.atan2(rawWy, rawWx);
+      const res = moveWithSlide(this.map, this.playerWx, this.playerWy, (rawWx / len) * speed, (rawWy / len) * speed, 0.3);
+      this.playerWx = res.wx;
+      this.playerWy = res.wy;
+      this.isMoving = true;
+      this.moveAnimTime += dt * Math.max(0.75, Math.min(1.15, joyMag));
+      return;
+    }
+
+    if (this.moveTarget) {
+      const dx = this.moveTarget.wx - this.playerWx;
+      const dy = this.moveTarget.wy - this.playerWy;
+      const d = Math.hypot(dx, dy);
+      if (d <= 0.14) {
+        this.moveTarget = null;
+        this.isMoving = false;
+      } else {
+        const step = Math.min(d, this.stats.moveSpeed * dt);
+        this.playerFacing = Math.atan2(dy, dx);
+        const res = moveWithSlide(this.map, this.playerWx, this.playerWy, (dx / d) * step, (dy / d) * step, 0.3);
+        this.playerWx = res.wx;
+        this.playerWy = res.wy;
+        this.isMoving = true;
+        this.moveAnimTime += dt;
+      }
+    } else {
+      this.isMoving = false;
+      this.moveAnimTime += dt * 0.65;
+    }
+  }
+
+  private updateMonsters(dt: number): void {
+    for (const m of this.monsters) {
+      if (m.dead) {
+        m.deathTimer += dt;
+        continue;
+      }
+
+      m.animTime += dt;
+      m.hitFlash = Math.max(0, m.hitFlash - dt);
+      m.attackTimer = Math.max(0, m.attackTimer - dt);
+      m.isMoving = false;
+
+      // Integrate smooth decaying knockback velocity
+      if (Math.abs(m.knockVx) > 0.05 || Math.abs(m.knockVy) > 0.05) {
+        const kb = moveWithSlide(this.map, m.wx, m.wy, m.knockVx * dt, m.knockVy * dt, m.radius);
+        m.wx = kb.wx;
+        m.wy = kb.wy;
+        const damp = Math.exp(-13 * dt);
+        m.knockVx *= damp;
+        m.knockVy *= damp;
+      }
+
+      // Burn DoT from AoE
+      if (m.burnTimer > 0) {
+        m.burnTimer -= dt;
+        m.burnTickTimer -= dt;
+        if (m.burnTickTimer <= 0) {
+          m.burnTickTimer = 0.65;
+          const bDmg = Math.max(4, Math.round(m.burnDps * 0.65));
+          m.hp -= bDmg;
+          this.addFloatingText(m.wx, m.wy, 54, `${bDmg}`, '#ff7b00', 12);
+          if (m.hp <= 0) {
+            this.killMonster(m);
+            continue;
+          }
+        }
+      }
+
+      if (this.playerDead) continue;
+
+      const d = dist2D(m.wx, m.wy, this.playerWx, this.playerWy);
+      if (d <= m.aggroRange) {
+        const ang = Math.atan2(this.playerWy - m.wy, this.playerWx - m.wx);
+        m.facing = ang;
+
+        if (m.windupTimer > 0) {
+          m.windupTimer -= dt;
+          if (!m.hasStruckThisSwing && m.windupTimer <= 0.12) {
+            m.hasStruckThisSwing = true;
+            if (m.kind === 'skeleton_mage') {
+              const sp = 5.4;
+              this.projectiles.push({
+                id: `pr_${this.fxSeq++}`,
+                fromPlayer: false,
+                wx: m.wx,
+                wy: m.wy,
+                vx: Math.cos(ang) * sp,
+                vy: Math.sin(ang) * sp,
+                radius: 0.28,
+                damage: m.atk,
+                color: '#ff6414',
+                coreColor: '#ffe173',
+                life: 0,
+                maxLife: 2.2,
+              });
+            } else if (d <= m.attackRange + 0.55) {
+              this.damagePlayer(m.atk, m.wx, m.wy);
+            }
+          }
+          continue;
+        }
+
+        if (d <= m.attackRange) {
+          if (m.attackTimer <= 0) {
+            m.windupTimer = 0.42;
+            m.hasStruckThisSwing = false;
+            m.attackTimer = m.attackCooldown;
+          }
+        } else {
+          const speed = m.speed * dt;
+          const res = moveWithSlide(this.map, m.wx, m.wy, Math.cos(ang) * speed, Math.sin(ang) * speed, m.radius);
+          m.wx = res.wx;
+          m.wy = res.wy;
+          m.isMoving = true;
+        }
+
+        // Soft separation from other alive monsters
+        for (const o of this.monsters) {
+          if (o === m || o.dead) continue;
+          const odx = m.wx - o.wx;
+          const ody = m.wy - o.wy;
+          const od = Math.hypot(odx, ody);
+          const minD = m.radius + o.radius;
+          if (od > 0.001 && od < minD) {
+            const push = (minD - od) * dt * 3;
+            const sep = moveWithSlide(this.map, m.wx, m.wy, (odx / od) * push, (ody / od) * push, m.radius);
+            m.wx = sep.wx;
+            m.wy = sep.wy;
+          }
+        }
+      }
+    }
+
+    this.monsters = this.monsters.filter((m) => !m.dead || m.deathTimer < 0.6);
+  }
+
+  private damagePlayer(rawAtk: number, fromWx?: number, fromWy?: number): void {
+    if (this.playerDead || this.dashTimer > 0) return;
+    const dmg = Math.max(4, Math.round(rawAtk - this.stats.def * 0.55 + (Math.random() - 0.5) * 4));
+    this.hp = Math.max(0, this.hp - dmg);
+    this.hitFlash = 0.18;
+    this.screenShake = Math.max(this.screenShake, 6.2);
+    if (fromWx !== undefined && fromWy !== undefined) {
+      const ang = Math.atan2(this.playerWy - fromWy, this.playerWx - fromWx);
+      this.playerKnockVx += Math.cos(ang) * 4.4;
+      this.playerKnockVy += Math.sin(ang) * 4.4;
+    }
+    this.impactFlashes.push({
+      wx: this.playerWx,
+      wy: this.playerWy,
+      z: 36,
+      color: '#ff4d4f',
+      size: 20,
+      age: 0,
+      maxAge: 0.16,
+    });
+    this.addFloatingText(this.playerWx, this.playerWy, 78, `-${dmg}`, '#ff4d4f', 16);
+    sound.playHit(false);
+
+    if (this.hp <= 0) {
+      this.playerDead = true;
+      this.moveTarget = null;
+      this.attackTargetId = null;
+      this.pushToast('전투에서 쓰러졌습니다. 다시 부활할 수 있습니다.', '#ff4d4f');
+      this.emitHud();
+    }
+  }
+
+  private updateAoes(dt: number): void {
+    for (const aoe of this.aoes) {
+      aoe.age += dt;
+      if (aoe.hitsTriggered < aoe.maxHits && aoe.age >= aoe.nextHitAt) {
+        aoe.hitsTriggered++;
+        aoe.nextHitAt += 0.36;
+        sound.playAoeBlast();
+        const pal = CHARACTERS[aoe.characterId].palette;
+
+        // Cracked molten/arcane ground fissure decal on every AoE eruption
+        this.spawnGroundCrack(
+          aoe.wx,
+          aoe.wy,
+          aoe.radius * 0.78,
+          pal.slashPrimary,
+          aoe.characterId === 'aoi' ? '#ffe082' : '#d8fbff',
+          2.6
+        );
+        this.spawnParticles(aoe.wx, aoe.wy, 18, 16, pal.slashPrimary, 'flame', 1.45);
+        this.spawnParticles(aoe.wx, aoe.wy, 22, 18, pal.slashSpark, 'glow_spark', 1.5);
+        this.particles.push({
+          wx: aoe.wx,
+          wy: aoe.wy,
+          z: 8,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          size: aoe.radius * 26,
+          color: pal.slashPrimary,
+          age: 0,
+          maxAge: 0.38,
+          gravity: 0,
+          kind: 'shockring',
+        });
+
+        let aoeHitAny = false;
+        for (const m of this.monsters) {
+          if (m.dead) continue;
+          if (dist2D(aoe.wx, aoe.wy, m.wx, m.wy) <= aoe.radius + m.radius) {
+            const isCrit = Math.random() < this.stats.critRate + 0.1;
+            const dmg = Math.max(
+              10,
+              Math.round((aoe.damagePerHit * (0.9 + Math.random() * 0.25) - m.def * 0.3) * (isCrit ? 1.65 : 1))
+            );
+            const pushAng = Math.atan2(m.wy - aoe.wy, m.wx - aoe.wx);
+            this.damageMonster(m, dmg, isCrit, pushAng);
+            aoeHitAny = true;
+            if (!m.dead) {
+              m.burnTimer = 3.0;
+              m.burnDps = Math.max(8, Math.round(this.stats.atk * 0.38));
+            }
+          }
+        }
+        this.triggerHitStop(aoeHitAny ? 0.044 : 0, aoeHitAny ? 10.5 : 6.5);
+      }
+    }
+    this.aoes = this.aoes.filter((a) => a.age < a.duration);
+  }
+
+  private updateProjectiles(dt: number): void {
+    for (const pr of this.projectiles) {
+      pr.life += dt;
+      pr.wx += pr.vx * dt;
+      pr.wy += pr.vy * dt;
+      if (!canStandAt(this.map, pr.wx, pr.wy, 0.12)) {
+        pr.life = pr.maxLife;
+        this.spawnParticles(pr.wx, pr.wy, 24, 6, pr.color, 'ember', 0.7);
+        continue;
+      }
+      if (!pr.fromPlayer && dist2D(pr.wx, pr.wy, this.playerWx, this.playerWy) <= pr.radius + 0.35) {
+        this.damagePlayer(pr.damage, pr.wx, pr.wy);
+        pr.life = pr.maxLife;
+      }
+    }
+    this.projectiles = this.projectiles.filter((p) => p.life < p.maxLife);
+  }
+
+  private updateDrops(dt: number): void {
+    const autoPickupIds: GroundDrop[] = [];
+    for (const d of this.drops) {
+      d.age += dt;
+      if (d.z > 0 || d.vz > 0) {
+        const res = moveWithSlide(this.map, d.wx, d.wy, d.vx * dt, d.vy * dt, 0.2);
+        d.wx = res.wx;
+        d.wy = res.wy;
+        d.z += d.vz * dt;
+        d.vz -= 760 * dt;
+        if (d.z <= 0) {
+          d.z = 0;
+          if (d.bounces < 2 && Math.abs(d.vz) > 85) {
+            d.vz = -d.vz * 0.42;
+            d.vx *= 0.52;
+            d.vy *= 0.52;
+            d.bounces++;
+          } else {
+            d.vz = 0;
+            d.vx = 0;
+            d.vy = 0;
+          }
+        }
+      }
+      if (!this.playerDead && d.kind === 'gold' && d.age > 0.35 && dist2D(this.playerWx, this.playerWy, d.wx, d.wy) <= 1.35) {
+        autoPickupIds.push(d);
+      }
+    }
+    for (const gd of autoPickupIds) {
+      this.pickupDrop(gd);
+    }
+  }
+
+  private updateVfx(dt: number): void {
+    for (const s of this.slashes) s.age += dt;
+    this.slashes = this.slashes.filter((s) => s.age < s.duration);
+
+    for (const r of this.ripples) r.age += dt;
+    this.ripples = this.ripples.filter((r) => r.age < r.maxAge);
+
+    for (const gh of this.afterimages) gh.age += dt;
+    this.afterimages = this.afterimages.filter((gh) => gh.age < gh.maxAge);
+
+    for (const cr of this.groundCracks) cr.age += dt;
+    this.groundCracks = this.groundCracks.filter((cr) => cr.age < cr.maxAge);
+
+    for (const fl of this.impactFlashes) fl.age += dt;
+    this.impactFlashes = this.impactFlashes.filter((fl) => fl.age < fl.maxAge);
+
+    for (const p of this.particles) {
+      p.age += dt;
+      p.wx += p.vx * dt;
+      p.wy += p.vy * dt;
+      p.z = Math.max(0, p.z + p.vz * dt);
+      p.vz -= p.gravity * dt;
+    }
+    this.particles = this.particles.filter((p) => p.age < p.maxAge);
+
+    for (const ft of this.floatingTexts) {
+      ft.age += dt;
+      ft.z += 38 * dt;
+    }
+    this.floatingTexts = this.floatingTexts.filter((ft) => ft.age < ft.maxAge);
+  }
+
+  // === RENDER ===
+  private render(): void {
+    const ctx = this.ctx;
+    const vw = this.virtualW;
+    const vh = this.virtualH;
+    const isCompactMobile = this.worldZoom < 0.9 || this.viewW < 640;
+
+    ctx.setTransform(this.dpr * this.worldZoom, 0, 0, this.dpr * this.worldZoom, 0, 0);
+    ctx.save();
+
+    // Warm obsidian abyss background
+    ctx.fillStyle = '#090807';
+    ctx.fillRect(0, 0, vw, vh);
+
+    // High-frequency directional combat screen shake (strongest during hit-stop!)
+    if (this.screenShake > 0.1) {
+      const bias = this.hitStopTimer > 0 ? 1.35 : 0.85;
+      const sx =
+        Math.cos(this.shakeAngle) * Math.sin(this.simTime * 115) * this.screenShake * bias +
+        (Math.random() - 0.5) * this.screenShake * 0.85;
+      const sy =
+        Math.sin(this.shakeAngle) * Math.sin(this.simTime * 115) * this.screenShake * bias * 0.7 +
+        (Math.random() - 0.5) * this.screenShake * 0.75;
+      ctx.translate(sx, sy);
+    }
+
+    // 1. Textured obsidian basalt floor tiles + AO
+    renderFloorLayer(ctx, this.map, this.camWx, this.camWy, vw, vh, this.simTime);
+
+    // 2. Dynamic warm orange floor light pools & active skill floor illumination
+    renderFloorLightPools(
+      ctx,
+      this.map,
+      this.camWx,
+      this.camWy,
+      this.playerWx,
+      this.playerWy,
+      this.slashes,
+      this.aoes,
+      vw,
+      vh,
+      this.simTime
+    );
+
+    // 3. Molten / arcane floor crack decals
+    renderGroundCracks(ctx, this.groundCracks, this.camWx, this.camWy, vw, vh);
+
+    // 4. Click ripples & ground AoE magic circles underneath actors
+    renderClickRipples(ctx, this.ripples, this.camWx, this.camWy, vw, vh);
+    renderAoeVfx(ctx, this.aoes, this.camWx, this.camWy, vw, vh);
+
+    // 5. Additive heroine afterimages trailing behind dash/swings
+    renderAfterimages(ctx, this.afterimages, this.camWx, this.camWy, vw, vh);
+
+    // 6. Depth-sorted world drawables (walls, pillars, torches, shrines, monsters, player)
+    const playerDepth = getIsoDepth(this.playerWx, this.playerWy);
+    const playerScreen = worldToScreen(this.playerWx, this.playerWy, this.camWx, this.camWy, vw, vh);
+
+    interface DrawItem {
+      depth: number;
+      draw: () => void;
+    }
+    const drawList: DrawItem[] = [];
+
+    for (let y = 0; y < this.map.height; y++) {
+      for (let x = 0; x < this.map.width; x++) {
+        const k = this.map.tiles[y][x];
+        if (k !== 'wall' && k !== 'pillar') continue;
+        const wx = x + 0.5;
+        const wy = y + 0.5;
+        const s = worldToScreen(wx, wy, this.camWx, this.camWy, vw, vh);
+        if (s.x < -120 || s.x > vw + 120 || s.y < -160 || s.y > vh + 170) continue;
+        const depth = getIsoDepth(wx, wy);
+        drawList.push({
+          depth,
+          draw: () => drawWallOrPillar(ctx, k, s.x, s.y, playerDepth, depth, playerScreen.x, playerScreen.y, x, y),
+        });
+      }
+    }
+
+    for (const t of this.map.torches) {
+      const s = worldToScreen(t.wx, t.wy, this.camWx, this.camWy, vw, vh);
+      if (s.x < -80 || s.x > vw + 80 || s.y < -80 || s.y > vh + 80) continue;
+      drawList.push({
+        depth: getIsoDepth(t.wx, t.wy),
+        draw: () => drawTorchBrazier(ctx, s.x, s.y, this.simTime, t.phase),
+      });
+    }
+
+    for (const sh of this.map.shrines) {
+      const s = worldToScreen(sh.wx, sh.wy, this.camWx, this.camWy, vw, vh);
+      if (s.x < -100 || s.x > vw + 100 || s.y < -100 || s.y > vh + 100) continue;
+      drawList.push({
+        depth: getIsoDepth(sh.wx, sh.wy),
+        draw: () => drawShrineChest(ctx, sh, s.x, s.y, this.simTime),
+      });
+    }
+
+    for (const m of this.monsters) {
+      const s = worldToScreen(m.wx, m.wy, this.camWx, this.camWy, vw, vh);
+      if (s.x < -140 || s.x > vw + 140 || s.y < -180 || s.y > vh + 130) continue;
+      const isTarget = m.id === this.attackTargetId || m.id === this.hoveredMonsterId;
+      drawList.push({
+        depth: getIsoDepth(m.wx, m.wy),
+        draw: () => drawMonsterSprite(ctx, m, s.x, s.y, isTarget, this.simTime),
+      });
+    }
+
+    drawList.push({
+      depth: playerDepth,
+      draw: () =>
+        drawHeroineSprite(ctx, {
+          characterId: this.characterId,
+          sx: playerScreen.x,
+          sy: playerScreen.y,
+          facing: this.playerFacing,
+          isMoving: this.isMoving,
+          moveTime: this.moveAnimTime,
+          attackSwing: this.attackSwing,
+          comboStep: this.comboStep,
+          hitFlash: this.hitFlash,
+          weaponRarity: this.equipped.weapon?.rarity ?? 'normal',
+          dashAlpha: this.dashTimer > 0 ? 1 : 0,
+        }),
+    });
+
+    drawList.sort((a, b) => a.depth - b.depth);
+    for (const item of drawList) item.draw();
+
+    // 7. Additive melee slash waves, projectiles, star impact flashes, multi-layer particles
+    renderSlashVfx(ctx, this.slashes, this.camWx, this.camWy, vw, vh);
+    renderProjectiles(ctx, this.projectiles, this.camWx, this.camWy, vw, vh);
+    renderImpactFlashes(ctx, this.impactFlashes, this.camWx, this.camWy, vw, vh);
+    renderParticles(ctx, this.particles, this.camWx, this.camWy, vw, vh);
+
+    // 8. Atmospheric warm torch haze + gothic edge vignette
+    renderLightingOverlay(
+      ctx,
+      this.map,
+      this.camWx,
+      this.camWy,
+      this.playerWx,
+      this.playerWy,
+      vw,
+      vh,
+      this.simTime
+    );
+
+    // 9. Ground drops & crisp non-overlapping Diablo 2 nameplates (above vignette for instant readability!)
+    renderGroundDrops(
+      ctx,
+      this.drops,
+      this.camWx,
+      this.camWy,
+      vw,
+      vh,
+      this.simTime,
+      this.showLootLabels,
+      isCompactMobile
+    );
+
+    // 10. Floating damage numbers
+    renderFloatingTexts(ctx, this.floatingTexts, this.camWx, this.camWy, vw, vh);
+
+    ctx.restore();
+
+    // 11. Automap (drawn in unzoomed CSS pixels so it stays crisp in top-right corner)
+    if (this.showMinimap) {
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      renderMinimap(ctx, this.map, this.playerWx, this.playerWy, this.monsters, this.drops, this.viewW, this.viewW < 640);
+    }
+  }
+
+  private emitHud(): void {
+    const cfg = CHARACTERS[this.characterId];
+    const targetMon =
+      this.monsters.find((m) => !m.dead && (m.id === this.hoveredMonsterId || m.id === this.attackTargetId)) ??
+      null;
+    const alive = this.monsters.filter((m) => !m.dead);
+    const bossAlive = alive.some((m) => m.isBoss);
+
+    let nearbyLootCount = 0;
+    let nearestLootLabel: string | null = null;
+    let nearestLootDist = 6.5;
+    for (const sh of this.map.shrines) {
+      if (sh.used) continue;
+      const d = dist2D(this.playerWx, this.playerWy, sh.wx, sh.wy);
+      if (d <= 2.6) {
+        nearbyLootCount++;
+        if (d < nearestLootDist) {
+          nearestLootDist = d;
+          nearestLootLabel = sh.label;
+        }
+      }
+    }
+    for (const dr of this.drops) {
+      const d = dist2D(this.playerWx, this.playerWy, dr.wx, dr.wy);
+      if (d <= 6.5) {
+        nearbyLootCount++;
+        if (d < nearestLootDist) {
+          nearestLootDist = d;
+          nearestLootLabel = dr.label;
+        }
+      }
+    }
+
+    this.onHudUpdate({
+      characterId: this.characterId,
+      level: this.level,
+      xp: this.xp,
+      xpToNext: this.xpToNext,
+      hp: Math.round(this.hp),
+      maxHp: this.stats.maxHp,
+      mp: Math.round(this.mp),
+      maxMp: this.stats.maxMp,
+      gold: this.gold,
+      kills: this.kills,
+      stats: { ...this.stats },
+      skill1Cd: this.skill1Cd,
+      skill1MaxCd: cfg.skills.skill1.cooldown,
+      skill2Cd: this.skill2Cd,
+      skill2MaxCd: cfg.skills.skill2.cooldown,
+      dashCd: this.dashCd,
+      dashMaxCd: 1.9,
+      hpPotions: this.hpPotions,
+      mpPotions: this.mpPotions,
+      lowManaFlash: this.lowManaFlash,
+      zoneName: getZoneName(this.map, this.playerWx, this.playerWy),
+      monstersAlive: alive.length,
+      bossAlive,
+      inventory: [...this.inventory],
+      equipped: { ...this.equipped },
+      unseenLootCount: this.unseenLootCount,
+      showLootLabels: this.showLootLabels,
+      showMinimap: this.showMinimap,
+      muted: sound.muted,
+      inventoryOpen: this.inventoryOpen,
+      targetMonster: targetMon
+        ? {
+            id: targetMon.id,
+            name: targetMon.name,
+            title: targetMon.title,
+            hp: Math.max(0, Math.round(targetMon.hp)),
+            maxHp: targetMon.maxHp,
+            level: targetMon.level,
+            isElite: targetMon.isElite,
+            isBoss: targetMon.isBoss,
+          }
+        : null,
+      playerDead: this.playerDead,
+      bossDefeated: this.bossDefeated,
+      toasts: [...this.toasts],
+      cutIn: this.cutIn,
+      nearbyLootCount,
+      nearestLootLabel,
+    });
+  }
+}
