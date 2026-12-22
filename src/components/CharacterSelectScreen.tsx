@@ -31,6 +31,7 @@ function CharacterSpritePreview({ characterId }: { characterId: CharacterId }) {
 
     let raf = 0;
     let t = 0;
+    let walkTime = 0;
     let atkSwing = 0;
     let combo = 0;
     let atkCooldown = 0.25;
@@ -42,7 +43,12 @@ function CharacterSpritePreview({ characterId }: { characterId: CharacterId }) {
       t += dt;
 
       const curMode = modeRef.current;
-      if (curMode === 'attack') {
+      if (curMode === 'walk') {
+        const moveSpd = CHARACTERS[characterId].baseStats.moveSpeed;
+        walkTime += dt * (moveSpd / 4.8) * 8.2;
+        atkSwing = 0;
+      } else if (curMode === 'attack') {
+        walkTime = 0;
         atkCooldown -= dt;
         if (atkSwing > 0) {
           atkSwing = Math.max(0, atkSwing - dt / 0.42);
@@ -52,6 +58,7 @@ function CharacterSpritePreview({ characterId }: { characterId: CharacterId }) {
           atkCooldown = 0.55;
         }
       } else {
+        walkTime = 0;
         atkSwing = 0;
       }
 
@@ -82,6 +89,7 @@ function CharacterSpritePreview({ characterId }: { characterId: CharacterId }) {
         facing: 0.4,
         isMoving: curMode === 'walk',
         moveTime: t,
+        walkTime,
         attackSwing: atkSwing,
         comboStep: combo,
         hitFlash: 0,

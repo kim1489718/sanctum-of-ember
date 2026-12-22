@@ -2,7 +2,7 @@ import type { Afterimage, CharacterId, Rarity } from '../types/game';
 import { CHARACTERS } from './characters';
 import { worldToScreen } from './iso';
 import { RARITY_COLOR } from './loot';
-import { getSprite, getTintMask } from './sprites';
+import { getSprite, getTintMask, getWalkTintMask, WALK_FRAMES } from './sprites';
 
 export interface CharacterRenderParams {
   characterId: CharacterId;
@@ -11,6 +11,7 @@ export interface CharacterRenderParams {
   facing: number;
   isMoving: boolean;
   moveTime: number;
+  walkTime?: number;
   attackSwing: number; // 0 = idle, 1..0 = active 2-phase attack animation
   comboStep: number;
   hitFlash: number;
@@ -26,14 +27,7 @@ export interface CharacterPose {
   tilt: number;
   lungeX: number;
   drawSize: number;
-  stride: number; // -1..+1 alternating leg phase
-  walkAmp: number; // 0..1 walking blend
-  breath: number; // -1..+1 idle breath
-  headBobY: number;
-  headTilt: number;
-  torsoScaleX: number;
-  torsoScaleY: number;
-  capeSway: number;
+  walkFrame: number; // -1 = idle sprite, 0..3 = walk sheet frame
   attackProg: number; // 0..1
   weaponPhase: 'idle' | 'windup' | 'strike' | 'recover';
   weaponDraw: number; // 0..1 pull-back/draw intensity
@@ -49,7 +43,7 @@ function hexToRgba(hex: string, alpha: number): string {
 }
 
 export function computeHeroinePose(
-  p: Pick<CharacterRenderParams, 'facing' | 'isMoving' | 'moveTime' | 'attackSwing' | 'comboStep'> & {
+  p: Pick<CharacterRenderParams, 'facing' | 'isMoving' | 'moveTime' | 'walkTime' | 'attackSwing' | 'comboStep'> & {
     characterId?: CharacterId;
   }
 ): CharacterPose {
@@ -57,27 +51,15 @@ export function computeHeroinePose(
   const dirX = isoDx < -0.06 ? -1 : 1;
 
   const motion = p.characterId ? CHARACTERS[p.characterId].attackMotion : 'sword';
-  const walkPhase = p.moveTime * 15.5;
-  const stride = p.isMoving ? Math.sin(walkPhase) : 0;
-  const bounce = p.isMoving ? Math.abs(stride) : 0;
-  const cosW = p.isMoving ? Math.cos(walkPhase) : 0;
-  const walkAmp = p.isMoving ? 1 : 0;
+  const cyclePos = p.walkTime ?? p.moveTime * 8.0;
+  const walkFrame = p.isMoving ? ((Math.floor(cyclePos) % WALK_FRAMES) + WALK_FRAMES) % WALK_FRAMES : -1;
 
-  const breath = Math.sin(p.moveTime * 3.0);
-  const hopY = p.isMoving ? bounce * 8.5 : 0;
-  let stretchY = p.isMoving
-    ? 1 + bounce * 0.075 - Math.pow(Math.abs(cosW), 4) * 0.055
-    : 1 + breath * 0.018;
-  let leanAngle = p.isMoving
-    ? 0.13 + stride * 0.055
-    : Math.sin(p.moveTime * 2.1) * 0.016;
+  // Zero roly-poly wobble or squash/stretch during walk — upright with subtle 1-2px step cadence
+  let hopY = p.isMoving ? Math.abs(Math.sin(cyclePos * Math.PI * 0.5)) * 1.6 : 0;
+  let scaleX = 1;
+  let scaleY = p.isMoving ? 1 : 1 + Math.sin(p.moveTime * 2.6) * 0.012;
+  let leanAngle = 0;
   let lungeX = 0;
-
-  const torsoScaleX = p.isMoving ? 1 + Math.cos(walkPhase * 2) * 0.018 : 1 + breath * 0.024;
-  const torsoScaleY = p.isMoving ? 1 + bounce * 0.028 : 1 + breath * 0.032;
-  const headBobY = p.isMoving ? Math.sin(walkPhase - 0.45) * 2.4 - bounce * 1.4 : -breath * 2.1;
-  const headTilt = p.isMoving ? stride * 0.05 : Math.sin(p.moveTime * 2.1) * 0.024;
-  const capeSway = p.isMoving ? -14 - Math.sin(walkPhase - 0.8) * 9 : Math.sin(p.moveTime * 2.6) * 4.5;
 
   let attackProg = 0;
   let weaponPhase: CharacterPose['weaponPhase'] = 'idle';
@@ -85,52 +67,51 @@ export function computeHeroinePose(
 
   if (p.attackSwing > 0) {
     attackProg = Math.max(0, Math.min(1, 1 - p.attackSwing));
+    scaleX = 1;
+    scaleY = 1;
+    hopY = p.isMoving ? hopY : 0;
 
     if (motion === 'sword') {
       if (attackProg < 0.28) {
         const k = attackProg / 0.28;
         weaponPhase = 'windup';
         weaponDraw = k;
-        lungeX = -10 * k;
-        leanAngle = -0.28 * k;
-        stretchY = 1 - 0.04 * k;
+        lungeX = -8 * k;
+        leanAngle = -0.055 * k;
       } else if (attackProg < 0.76) {
         const k = (attackProg - 0.28) / 0.48;
         const ease = 1 - Math.pow(1 - k, 2.2);
         weaponPhase = 'strike';
         weaponDraw = 1 - k * 0.6;
-        lungeX = -10 + 26 * ease;
-        leanAngle = p.comboStep % 2 === 0 ? -0.28 + 0.64 * ease : 0.26 - 0.56 * ease;
-        stretchY = 1 + 0.08 * Math.sin(k * Math.PI);
+        lungeX = -8 + 20 * ease;
+        leanAngle = p.comboStep % 2 === 0 ? -0.05 + 0.12 * ease : 0.05 - 0.11 * ease;
       } else {
         const k = (attackProg - 0.76) / 0.24;
         weaponPhase = 'recover';
         weaponDraw = (1 - k) * 0.4;
-        lungeX = 16 * (1 - k);
-        leanAngle = 0.28 * (1 - k);
+        lungeX = 12 * (1 - k);
+        leanAngle = 0.06 * (1 - k);
       }
     } else if (motion === 'spear') {
       if (attackProg < 0.26) {
         const k = attackProg / 0.26;
         weaponPhase = 'windup';
         weaponDraw = k;
-        lungeX = -12 * k;
-        leanAngle = -0.22 * k;
-        stretchY = 1 - 0.05 * k;
+        lungeX = -10 * k;
+        leanAngle = -0.05 * k;
       } else if (attackProg < 0.76) {
         const k = (attackProg - 0.26) / 0.5;
         const snap = 1 - Math.pow(1 - k, 2.8);
         weaponPhase = 'strike';
         weaponDraw = snap;
-        lungeX = -12 + 32 * snap;
-        leanAngle = -0.22 + 0.52 * snap;
-        stretchY = 1 + 0.06 * Math.sin(k * Math.PI);
+        lungeX = -10 + 26 * snap;
+        leanAngle = -0.04 + 0.11 * snap;
       } else {
         const k = (attackProg - 0.76) / 0.24;
         weaponPhase = 'recover';
         weaponDraw = 1 - k;
-        lungeX = 20 * (1 - k);
-        leanAngle = 0.24 * (1 - k);
+        lungeX = 16 * (1 - k);
+        leanAngle = 0.05 * (1 - k);
       }
     } else {
       // Bow draw-and-release
@@ -138,43 +119,35 @@ export function computeHeroinePose(
         const k = attackProg / 0.42;
         weaponPhase = 'windup';
         weaponDraw = k;
-        lungeX = -6 * k;
-        leanAngle = -0.16 * k;
-        stretchY = 1 + 0.03 * k;
+        lungeX = -5 * k;
+        leanAngle = -0.04 * k;
       } else if (attackProg < 0.78) {
         const k = (attackProg - 0.42) / 0.36;
         weaponPhase = 'strike';
         weaponDraw = Math.max(0, 1 - k * 3.2);
-        lungeX = -9 + 6 * k;
-        leanAngle = -0.22 + 0.16 * k;
-        stretchY = 1 - 0.04 * (1 - k);
+        lungeX = -7 + 5 * k;
+        leanAngle = -0.045 + 0.03 * k;
       } else {
         const k = (attackProg - 0.78) / 0.22;
         weaponPhase = 'recover';
         weaponDraw = 0;
-        lungeX = -3 * (1 - k);
-        leanAngle = -0.06 * (1 - k);
+        lungeX = -2 * (1 - k);
+        leanAngle = -0.015 * (1 - k);
       }
     }
   }
 
-  const squashX = 1 / Math.sqrt(Math.max(0.72, stretchY));
+  leanAngle = Math.max(-0.07, Math.min(0.07, leanAngle));
+
   return {
     dirX,
     hopY,
-    scaleX: squashX,
-    scaleY: stretchY,
+    scaleX,
+    scaleY,
     tilt: leanAngle,
     lungeX,
     drawSize: 112,
-    stride,
-    walkAmp,
-    breath,
-    headBobY,
-    headTilt,
-    torsoScaleX,
-    torsoScaleY,
-    capeSway,
+    walkFrame,
     attackProg,
     weaponPhase,
     weaponDraw,
@@ -196,7 +169,10 @@ export function renderAfterimages(
   for (const ghost of afterimages) {
     const t = ghost.age / ghost.maxAge;
     if (t >= 1) continue;
-    const mask = getTintMask(ghost.spriteKey, ghost.color);
+
+    const useWalk = ghost.walkFrame !== undefined && ghost.walkFrame >= 0;
+    const walkMask = useWalk ? getWalkTintMask(ghost.spriteKey, ghost.color) : null;
+    const mask = walkMask ?? getTintMask(ghost.spriteKey, ghost.color);
     if (!mask) continue;
 
     const s = worldToScreen(ghost.wx, ghost.wy, camWx, camWy, viewW, viewH);
@@ -208,38 +184,26 @@ export function renderAfterimages(
     ctx.rotate(ghost.tilt * ghost.dirX);
     ctx.scale(ghost.dirX * ghost.scaleX, ghost.scaleY);
     ctx.globalAlpha = alpha;
-    ctx.drawImage(mask, -ghost.drawSize / 2, -footAnchorY, ghost.drawSize, ghost.drawSize);
+
+    if (walkMask && ghost.walkFrame !== undefined && ghost.walkFrame >= 0) {
+      const fw = walkMask.width / WALK_FRAMES;
+      const fh = walkMask.height;
+      ctx.drawImage(
+        walkMask,
+        ghost.walkFrame * fw,
+        0,
+        fw,
+        fh,
+        -ghost.drawSize / 2,
+        -footAnchorY,
+        ghost.drawSize,
+        ghost.drawSize
+      );
+    } else {
+      ctx.drawImage(mask, -ghost.drawSize / 2, -footAnchorY, ghost.drawSize, ghost.drawSize);
+    }
     ctx.restore();
   }
-  ctx.restore();
-}
-
-function drawHeroineCapeAura(
-  ctx: CanvasRenderingContext2D,
-  color: string,
-  accent: string,
-  sway: number,
-  walkAmp: number,
-  stride: number
-): void {
-  ctx.save();
-  ctx.globalAlpha = 0.5 + walkAmp * 0.16;
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.moveTo(-6, -54);
-  ctx.quadraticCurveTo(sway * 0.72 - 14, -34, sway - 20, -10 + Math.abs(stride) * 3);
-  ctx.quadraticCurveTo(sway * 0.4 - 2, -4, 4, -14);
-  ctx.quadraticCurveTo(-2, -32, 6, -52);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.strokeStyle = accent;
-  ctx.lineWidth = 1.6;
-  ctx.globalAlpha = 0.65;
-  ctx.beginPath();
-  ctx.moveTo(-6, -53);
-  ctx.quadraticCurveTo(sway * 0.72 - 14, -34, sway - 20, -10 + Math.abs(stride) * 3);
-  ctx.stroke();
   ctx.restore();
 }
 
@@ -260,7 +224,6 @@ function drawArticulatedWeaponOverlay(
     ctx.save();
     ctx.translate(10, -40);
     if (pose.weaponPhase === 'windup') {
-      // Visible pulled-back gleaming sword behind shoulder before slash
       const k = pose.weaponDraw;
       ctx.rotate(-2.1 - k * 0.65);
       ctx.fillStyle = '#382a1e';
@@ -313,7 +276,6 @@ function drawArticulatedWeaponOverlay(
       ctx.arc(0, 0, 51, sweepStart, sweepEnd, dir !== 1);
       ctx.stroke();
 
-      // Tip star flare
       const tipX = Math.cos(sweepEnd) * 51;
       const tipY = Math.sin(sweepEnd) * 51;
       drawMiniStar(ctx, tipX, tipY, 12);
@@ -334,7 +296,6 @@ function drawArticulatedWeaponOverlay(
           : 38 * pose.weaponDraw;
     ctx.rotate(-0.14);
 
-    // Ornate black-and-gold cross-halberd spear shaft + head
     ctx.strokeStyle = '#2b241f';
     ctx.lineWidth = 4.6;
     ctx.beginPath();
@@ -349,7 +310,6 @@ function drawArticulatedWeaponOverlay(
     ctx.lineTo(offset + 26, 0);
     ctx.stroke();
 
-    // Cross-guard wings
     ctx.fillStyle = '#e3be78';
     ctx.beginPath();
     ctx.moveTo(offset + 24, -14);
@@ -363,7 +323,6 @@ function drawArticulatedWeaponOverlay(
     ctx.closePath();
     ctx.fill();
 
-    // Crimson spearhead blade
     ctx.fillStyle = bladeCol;
     ctx.beginPath();
     ctx.moveTo(offset + 27, -6);
@@ -372,7 +331,6 @@ function drawArticulatedWeaponOverlay(
     ctx.closePath();
     ctx.fill();
 
-    // Additive piercing shock cone on strike
     if (pose.weaponPhase === 'strike') {
       ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = Math.max(0.2, 0.92 * pose.weaponDraw);
@@ -403,7 +361,6 @@ function drawArticulatedWeaponOverlay(
     ctx.translate(18, -37);
     const drawPx = pose.weaponPhase === 'windup' ? pose.weaponDraw * 17 : pose.weaponPhase === 'strike' ? pose.weaponDraw * 17 : 0;
 
-    // Curved dark tactical recurve bow limbs
     ctx.strokeStyle = '#141a21';
     ctx.lineWidth = 6;
     ctx.lineCap = 'round';
@@ -421,7 +378,6 @@ function drawArticulatedWeaponOverlay(
     ctx.quadraticCurveTo(13, 12, -1, 28);
     ctx.stroke();
 
-    // Glowing V-shaped cyan bowstring pulled back during draw / vibrating on snap release
     const vib = pose.weaponPhase === 'strike' ? Math.sin(pose.attackProg * 140) * 3.5 : 0;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -438,7 +394,6 @@ function drawArticulatedWeaponOverlay(
     ctx.stroke();
 
     if (pose.weaponPhase === 'windup') {
-      // Nocked crackling blue energy arrow lengthening as string pulls back
       const arrowLen = 24 + drawPx * 1.4;
       const tailX = -2 - drawPx;
       ctx.strokeStyle = primary;
@@ -462,7 +417,6 @@ function drawArticulatedWeaponOverlay(
 
       drawMiniStar(ctx, tailX + arrowLen + 4, 0, 5 + pose.weaponDraw * 8);
     } else if (pose.weaponPhase === 'strike') {
-      // Bright muzzle snap ring & spark flash on arrow release
       const rel = Math.max(0, 1 - (pose.attackProg - 0.42) / 0.34);
       ctx.globalAlpha = rel;
       ctx.strokeStyle = spark;
@@ -501,14 +455,13 @@ export function drawHeroineSprite(ctx: CanvasRenderingContext2D, p: CharacterRen
   ctx.save();
   ctx.translate(p.sx, p.sy);
 
-  // Soft layered contact shadow scaling inversely with hop height
-  const shadowScale = Math.max(0.64, Math.min(1.06, 1 - pose.hopY * 0.026));
-  const shadowAlpha = Math.max(0.32, 0.56 - pose.hopY * 0.018);
-  ctx.fillStyle = `rgba(0, 0, 0, ${shadowAlpha})`;
+  // Crisp grounded contact shadow (no drastic shrink/grow wobble)
+  const shadowScale = Math.max(0.95, 1 - pose.hopY * 0.02);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.54)';
   ctx.beginPath();
   ctx.ellipse(pose.lungeX * pose.dirX * 0.4, 2, 28 * shadowScale, 12.5 * shadowScale, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.26)';
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
   ctx.beginPath();
   ctx.ellipse(pose.lungeX * pose.dirX * 0.4, 2, 37 * shadowScale, 16 * shadowScale, 0, 0, Math.PI * 2);
   ctx.fill();
@@ -533,104 +486,42 @@ export function drawHeroineSprite(ctx: CanvasRenderingContext2D, p: CharacterRen
   ctx.ellipse(0, 2, 26, 12, 0, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Transform anchored cleanly at character feet (y = 0)
+  // Transform anchored cleanly at bottom-center of feet (y = 0)
   ctx.save();
   ctx.translate(pose.lungeX * pose.dirX, -pose.hopY);
   if (p.dashAlpha > 0) {
     ctx.globalAlpha = 0.88;
   }
-  ctx.rotate(pose.tilt * pose.dirX);
+  if (pose.tilt !== 0) {
+    ctx.rotate(pose.tilt * pose.dirX);
+  }
   ctx.scale(pose.dirX * pose.scaleX, pose.scaleY);
 
   const size = pose.drawSize;
   const footAnchorY = size * 0.93;
 
-  // Dynamic billowing cape/coat ribbon trailing behind torso & legs
-  drawHeroineCapeAura(ctx, pal.coatMain, pal.coatLining, pose.capeSway, pose.walkAmp, pose.stride);
-
-  if (asset && asset.loaded) {
+  if (pose.walkFrame >= 0 && asset && asset.walkLoaded) {
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    const img = asset.img;
-    const iw = img.naturalWidth || img.width || 340;
-    const ih = img.naturalHeight || img.height || 340;
-    const hitAlpha = p.hitFlash > 0 && asset.whiteMask ? Math.min(0.95, p.hitFlash * 4.5) : 0;
+    const fw = asset.walkImg.naturalWidth / WALK_FRAMES;
+    const fh = asset.walkImg.naturalHeight;
+    ctx.drawImage(asset.walkImg, pose.walkFrame * fw, 0, fw, fh, -size / 2, -footAnchorY, size, size);
 
-    // Articulated 4-part overlapping sub-rectangle puppet rig:
-    // Legs split left/right for true scissor stride, torso breathes, head bobs with phase lag
-    const legCutY = 0.67;
-    const torsoTopY = 0.40;
-    const torsoBotY = 0.71; // overlaps leg top by 4%
-    const headBotY = 0.43; // overlaps torso top by 3%
-
-    const drawLeg = (isLeft: boolean, legStride: number) => {
-      const sx = isLeft ? 0 : iw * 0.48;
-      const sw = isLeft ? iw * 0.52 : iw * 0.52;
-      const sy = ih * legCutY;
-      const sh = ih * (1 - legCutY);
-
-      const dx = (isLeft ? -size / 2 : -size * 0.02);
-      const dy = size * legCutY - footAnchorY;
-      const dw = size * 0.52;
-      const dh = size * (1 - legCutY);
-
-      const hipX = isLeft ? -size * 0.10 : size * 0.10;
-      const hipY = size * 0.68 - footAnchorY;
-      const swingAng = legStride * 0.25 * pose.walkAmp;
-      const shiftX = legStride * 6.5 * pose.walkAmp;
-      const liftY = Math.max(0, legStride) * 7.5 * pose.walkAmp;
-
-      ctx.save();
-      ctx.translate(hipX + shiftX, hipY - liftY);
-      ctx.rotate(swingAng);
-      ctx.drawImage(img, sx, sy, sw, sh, dx - hipX, dy - hipY, dw, dh);
-      if (hitAlpha > 0 && asset.whiteMask) {
-        ctx.globalAlpha = hitAlpha;
-        ctx.drawImage(asset.whiteMask, sx, sy, sw, sh, dx - hipX, dy - hipY, dw, dh);
-      }
-      ctx.restore();
-    };
-
-    // Draw back leg first, then forward stepping leg
-    if (pose.stride >= 0) {
-      drawLeg(false, -pose.stride);
-      drawLeg(true, pose.stride);
-    } else {
-      drawLeg(true, pose.stride);
-      drawLeg(false, -pose.stride);
+    if (p.hitFlash > 0 && asset.walkWhiteMask) {
+      ctx.globalAlpha = Math.min(0.95, p.hitFlash * 4.5);
+      ctx.drawImage(asset.walkWhiteMask, pose.walkFrame * fw, 0, fw, fh, -size / 2, -footAnchorY, size, size);
+      ctx.globalAlpha = 1;
     }
+  } else if (asset && asset.loaded) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(asset.img, -size / 2, -footAnchorY, size, size);
 
-    // Torso (waist-pivoted with idle chest breathing)
-    const torsoSy = ih * torsoTopY;
-    const torsoSh = ih * (torsoBotY - torsoTopY);
-    const torsoDy = size * torsoTopY - footAnchorY;
-    const torsoDh = size * (torsoBotY - torsoTopY);
-    const waistY = size * 0.67 - footAnchorY;
-
-    ctx.save();
-    ctx.translate(0, waistY);
-    ctx.scale(pose.torsoScaleX, pose.torsoScaleY);
-    ctx.drawImage(img, 0, torsoSy, iw, torsoSh, -size / 2, torsoDy - waistY, size, torsoDh);
-    if (hitAlpha > 0 && asset.whiteMask) {
-      ctx.globalAlpha = hitAlpha;
-      ctx.drawImage(asset.whiteMask, 0, torsoSy, iw, torsoSh, -size / 2, torsoDy - waistY, size, torsoDh);
+    if (p.hitFlash > 0 && asset.whiteMask) {
+      ctx.globalAlpha = Math.min(0.95, p.hitFlash * 4.5);
+      ctx.drawImage(asset.whiteMask, -size / 2, -footAnchorY, size, size);
+      ctx.globalAlpha = 1;
     }
-    ctx.restore();
-
-    // Head (neck-pivoted with phase-lagged walk bob & gentle idle tilt)
-    const headSh = ih * headBotY;
-    const headDh = size * headBotY;
-    const neckY = size * 0.42 - footAnchorY;
-
-    ctx.save();
-    ctx.translate(0, neckY + pose.headBobY);
-    ctx.rotate(pose.headTilt);
-    ctx.drawImage(img, 0, 0, iw, headSh, -size / 2, -footAnchorY - neckY, size, headDh);
-    if (hitAlpha > 0 && asset.whiteMask) {
-      ctx.globalAlpha = hitAlpha;
-      ctx.drawImage(asset.whiteMask, 0, 0, iw, headSh, -size / 2, -footAnchorY - neckY, size, headDh);
-    }
-    ctx.restore();
   } else {
     ctx.fillStyle = pal.coatMain;
     ctx.beginPath();

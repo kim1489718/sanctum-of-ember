@@ -1,5 +1,5 @@
 import type { Monster } from '../types/game';
-import { getSprite } from './sprites';
+import { getSprite, WALK_FRAMES } from './sprites';
 
 export function drawMonsterSprite(
   ctx: CanvasRenderingContext2D,
@@ -22,53 +22,45 @@ export function drawMonsterSprite(
   const size = m.isElite && !m.isBoss ? baseSize * 1.18 : baseSize;
   const scaleFactor = size / 100;
 
-  // Class-specific walk cadence & stride amplitude
-  const isHeavy = m.kind === 'hell_demon' || m.isBoss;
-  const isRobe = m.kind === 'skeleton_mage';
-  const freq = isHeavy ? 9.0 : isRobe ? 8.2 : 12.6;
-  const movePhase = m.animTime * freq;
   const isWalking = Boolean(m.isMoving) && m.windupTimer <= 0 && !m.dead;
-  const stride = isWalking ? Math.sin(movePhase) : 0;
-  const bounce = isWalking ? Math.abs(stride) : 0;
-  const breath = Math.sin(m.animTime * (isHeavy ? 2.4 : 3.2));
+  const walkPos = m.walkTime ?? m.animTime * 7.2;
+  const walkFrame = isWalking ? ((Math.floor(walkPos) % WALK_FRAMES) + WALK_FRAMES) % WALK_FRAMES : -1;
 
-  const hopY = isWalking
-    ? bounce * (m.isBoss ? 5.8 : isRobe ? 4.2 : 8.2)
-    : breath * 1.8;
-  let stretchY = isWalking
-    ? 1 + bounce * 0.068 - Math.pow(Math.abs(Math.cos(movePhase)), 4) * 0.055
-    : 1 + breath * 0.025;
-  let tilt = isWalking ? stride * (isRobe ? 0.055 : 0.095) + 0.06 : breath * 0.018;
+  // Zero roly-poly wobble or squash/stretch during walk — upright with subtle 1-2px cadence
+  const hopY = isWalking ? Math.abs(Math.sin(walkPos * Math.PI * 0.5)) * (m.isBoss ? 1.8 : 1.5) : 0;
+  let stretchY = isWalking ? 1 : 1 + Math.sin(m.animTime * 2.5) * 0.012;
+  const squashX = 1;
+  let tilt = 0;
   let lungeX = 0;
 
-  // 2-phase monster windup & cleave arc
+  // Restrained 2-phase monster windup & cleave arc
   let attackPhase: 'idle' | 'windup' | 'strike' = 'idle';
   let attackK = 0;
   if (m.windupTimer > 0 && !m.dead) {
     const wp = 1 - Math.min(1, m.windupTimer / 0.42);
+    stretchY = 1;
     if (wp < 0.58) {
       attackPhase = 'windup';
       attackK = wp / 0.58;
-      tilt -= attackK * 0.28;
-      lungeX -= attackK * 9;
-      stretchY += attackK * 0.07;
+      tilt = -attackK * 0.07;
+      lungeX = -attackK * 8;
     } else {
       attackPhase = 'strike';
       attackK = (wp - 0.58) / 0.42;
-      tilt += attackK * 0.36;
-      lungeX += attackK * 16;
-      stretchY -= attackK * 0.06;
+      tilt = attackK * 0.08;
+      lungeX = attackK * 14;
     }
   }
 
-  // Hit recoil tilt back
+  // Restrained hit recoil tilt back
   if (m.hitFlash > 0 && !m.dead) {
-    tilt -= 0.22 * (m.hitFlash / 0.16);
-    lungeX -= 6 * (m.hitFlash / 0.16);
-    stretchY -= 0.05;
+    const r = m.hitFlash / 0.16;
+    tilt -= 0.06 * r;
+    lungeX -= 5 * r;
+    stretchY = 1;
   }
 
-  const squashX = 1 / Math.sqrt(Math.max(0.7, stretchY));
+  tilt = Math.max(-0.08, Math.min(0.08, tilt));
 
   ctx.save();
   ctx.translate(sx, sy);
@@ -78,10 +70,9 @@ export function drawMonsterSprite(
     ctx.scale(1 + m.deathTimer * 0.25, Math.max(0.18, 1 - m.deathTimer * 1.45));
   }
 
-  // Layered ground contact shadow scaling inversely with bounce height
-  const shScale = Math.max(0.64, Math.min(1.06, 1 - hopY * 0.024));
-  const shAlpha = Math.max(0.32, 0.56 - hopY * 0.016);
-  ctx.fillStyle = `rgba(0, 0, 0, ${shAlpha})`;
+  // Grounded contact shadow (minimal subtle pulse)
+  const shScale = Math.max(0.95, 1 - hopY * 0.02);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.54)';
   ctx.beginPath();
   ctx.ellipse(lungeX * dirX * 0.4, 3, 22 * scaleFactor * shScale, 10.5 * scaleFactor * shScale, 0, 0, Math.PI * 2);
   ctx.fill();
@@ -137,96 +128,38 @@ export function drawMonsterSprite(
     ctx.restore();
   }
 
-  // Articulated 4-part sprite draw anchored at feet
   const asset = getSprite(m.kind);
   const footAnchorY = size * 0.93;
 
   ctx.save();
   ctx.translate(lungeX * dirX, -hopY);
-  ctx.rotate(tilt * dirX);
+  if (tilt !== 0) {
+    ctx.rotate(tilt * dirX);
+  }
   ctx.scale(dirX * squashX, stretchY);
 
-  if (asset && asset.loaded) {
+  if (walkFrame >= 0 && asset && asset.walkLoaded) {
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    const img = asset.img;
-    const iw = img.naturalWidth || img.width || 340;
-    const ih = img.naturalHeight || img.height || 340;
-    const flashAlpha = m.hitFlash > 0 && asset.whiteMask ? Math.min(0.95, m.hitFlash * 6.2) : 0;
+    const fw = asset.walkImg.naturalWidth / WALK_FRAMES;
+    const fh = asset.walkImg.naturalHeight;
+    ctx.drawImage(asset.walkImg, walkFrame * fw, 0, fw, fh, -size / 2, -footAnchorY, size, size);
 
-    const legCutY = isRobe ? 0.72 : 0.66;
-    const torsoTopY = 0.39;
-    const torsoBotY = isRobe ? 0.76 : 0.70;
-    const headBotY = 0.42;
-    const walkAmp = isWalking ? 1 : 0;
-    const stepAmp = isRobe ? 0.14 : isHeavy ? 0.22 : 0.28;
-    const shiftAmp = isRobe ? 3.5 : isHeavy ? 5.2 : 6.4;
-    const liftAmp = isRobe ? 3.0 : isHeavy ? 5.0 : 7.0;
-
-    const drawLeg = (isLeft: boolean, legStride: number) => {
-      const sx0 = isLeft ? 0 : iw * 0.48;
-      const sw = iw * 0.52;
-      const sy0 = ih * legCutY;
-      const sh = ih * (1 - legCutY);
-
-      const dx = isLeft ? -size / 2 : -size * 0.02;
-      const dy = size * legCutY - footAnchorY;
-      const dw = size * 0.52;
-      const dh = size * (1 - legCutY);
-
-      const hipX = isLeft ? -size * 0.10 : size * 0.10;
-      const hipY = size * (legCutY + 0.02) - footAnchorY;
-      ctx.save();
-      ctx.translate(hipX + legStride * shiftAmp * walkAmp, hipY - Math.max(0, legStride) * liftAmp * walkAmp);
-      ctx.rotate(legStride * stepAmp * walkAmp);
-      ctx.drawImage(img, sx0, sy0, sw, sh, dx - hipX, dy - hipY, dw, dh);
-      if (flashAlpha > 0 && asset.whiteMask) {
-        ctx.globalAlpha = flashAlpha;
-        ctx.drawImage(asset.whiteMask, sx0, sy0, sw, sh, dx - hipX, dy - hipY, dw, dh);
-      }
-      ctx.restore();
-    };
-
-    if (stride >= 0) {
-      drawLeg(false, -stride);
-      drawLeg(true, stride);
-    } else {
-      drawLeg(true, stride);
-      drawLeg(false, -stride);
+    if (m.hitFlash > 0 && asset.walkWhiteMask) {
+      ctx.globalAlpha = Math.min(0.95, m.hitFlash * 6.2);
+      ctx.drawImage(asset.walkWhiteMask, walkFrame * fw, 0, fw, fh, -size / 2, -footAnchorY, size, size);
+      ctx.globalAlpha = 1;
     }
+  } else if (asset && asset.loaded) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(asset.img, -size / 2, -footAnchorY, size, size);
 
-    // Torso (breathing ribcage expansion)
-    const torsoSy = ih * torsoTopY;
-    const torsoSh = ih * (torsoBotY - torsoTopY);
-    const torsoDy = size * torsoTopY - footAnchorY;
-    const torsoDh = size * (torsoBotY - torsoTopY);
-    const waistY = size * 0.66 - footAnchorY;
-
-    ctx.save();
-    ctx.translate(0, waistY);
-    ctx.scale(1 + breath * 0.022, 1 + breath * 0.028);
-    ctx.drawImage(img, 0, torsoSy, iw, torsoSh, -size / 2, torsoDy - waistY, size, torsoDh);
-    if (flashAlpha > 0 && asset.whiteMask) {
-      ctx.globalAlpha = flashAlpha;
-      ctx.drawImage(asset.whiteMask, 0, torsoSy, iw, torsoSh, -size / 2, torsoDy - waistY, size, torsoDh);
+    if (m.hitFlash > 0 && asset.whiteMask) {
+      ctx.globalAlpha = Math.min(0.95, m.hitFlash * 6.2);
+      ctx.drawImage(asset.whiteMask, -size / 2, -footAnchorY, size, size);
+      ctx.globalAlpha = 1;
     }
-    ctx.restore();
-
-    // Head (lagged bob during walk)
-    const headSh = ih * headBotY;
-    const headDh = size * headBotY;
-    const neckY = size * 0.40 - footAnchorY;
-    const headBob = isWalking ? Math.sin(movePhase - 0.5) * 2.2 : -breath * 1.8;
-
-    ctx.save();
-    ctx.translate(0, neckY + headBob);
-    ctx.rotate(isWalking ? stride * 0.055 : breath * 0.02);
-    ctx.drawImage(img, 0, 0, iw, headSh, -size / 2, -footAnchorY - neckY, size, headDh);
-    if (flashAlpha > 0 && asset.whiteMask) {
-      ctx.globalAlpha = flashAlpha;
-      ctx.drawImage(asset.whiteMask, 0, 0, iw, headSh, -size / 2, -footAnchorY - neckY, size, headDh);
-    }
-    ctx.restore();
   } else {
     ctx.fillStyle = m.kind.startsWith('skeleton') ? '#b5a998' : '#7a201d';
     ctx.beginPath();

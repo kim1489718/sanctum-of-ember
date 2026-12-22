@@ -111,6 +111,7 @@ export interface Monster {
   bleedDps: number;
   slowTimer: number;
   stepDustTimer?: number;
+  walkTime?: number;
   animTime: number;
   dead: boolean;
   deathTimer: number;
@@ -183,6 +184,7 @@ export interface Afterimage {
   maxAge: number;
   drawSize: number;
   attackSwing?: number;
+  walkFrame?: number;
 }
 
 export interface GroundCrack {

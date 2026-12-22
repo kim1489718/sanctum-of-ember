@@ -136,6 +136,7 @@ export function createMonster(
     bleedDps: 0,
     slowTimer: 0,
     stepDustTimer: 0,
+    walkTime: Math.random() * 4,
     animTime: Math.random() * 10,
     dead: false,
     deathTimer: 0,

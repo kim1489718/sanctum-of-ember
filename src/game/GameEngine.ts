@@ -118,6 +118,8 @@ export class GameEngine {
   private shrineTargetId: string | null = null;
   private isMoving = false;
   private moveAnimTime = 0;
+  private playerWalkTime = 0;
+  private wasPlayerMoving = false;
   private attackSwing = 0;
   private comboStep = 0;
   private hitFlash = 0;
@@ -227,6 +229,10 @@ export class GameEngine {
     this.attackTargetId = null;
     this.pickupTargetId = null;
     this.shrineTargetId = null;
+    this.isMoving = false;
+    this.moveAnimTime = 0;
+    this.playerWalkTime = 0;
+    this.wasPlayerMoving = false;
     this.basicAtkCd = 0;
     this.pierceDashTimer = 0;
     this.pierceDashHitIds.clear();
@@ -1023,6 +1029,7 @@ export class GameEngine {
       facing: this.playerFacing,
       isMoving: this.isMoving,
       moveTime: this.moveAnimTime,
+      walkTime: this.playerWalkTime,
       attackSwing: this.attackSwing,
       comboStep: this.comboStep,
     });
@@ -1035,6 +1042,7 @@ export class GameEngine {
       scaleX: pose.scaleX,
       scaleY: pose.scaleY,
       hopY: pose.hopY,
+      walkFrame: pose.walkFrame,
       color,
       age: 0,
       maxAge,
@@ -1729,8 +1737,23 @@ export class GameEngine {
   }
 
   private updatePlayerMovement(dt: number): void {
-    if (this.playerDead) {
+    const stepWalk = (speed: number) => {
+      this.isMoving = true;
+      if (!this.wasPlayerMoving) {
+        this.playerWalkTime = 1.0;
+      } else {
+        this.playerWalkTime += dt * (speed / 4.8) * 8.2;
+      }
+      this.wasPlayerMoving = true;
+    };
+    const stopWalk = () => {
       this.isMoving = false;
+      this.playerWalkTime = 0;
+      this.wasPlayerMoving = false;
+    };
+
+    if (this.playerDead) {
+      stopWalk();
       return;
     }
 
@@ -1751,7 +1774,7 @@ export class GameEngine {
       const res = moveWithSlide(this.map, this.playerWx, this.playerWy, this.pierceDashVx * dt, this.pierceDashVy * dt, 0.3);
       this.playerWx = res.wx;
       this.playerWy = res.wy;
-      this.isMoving = true;
+      stepWalk(17.5);
       this.moveAnimTime += dt * 1.8;
       if (this.afterimageTimer <= 0) {
         this.afterimageTimer = 0.032;
@@ -1783,7 +1806,7 @@ export class GameEngine {
       const res = moveWithSlide(this.map, this.playerWx, this.playerWy, this.dashVx * dt, this.dashVy * dt, 0.3);
       this.playerWx = res.wx;
       this.playerWy = res.wy;
-      this.isMoving = true;
+      stepWalk(14.5);
       this.moveAnimTime += dt * 1.65;
       if (this.afterimageTimer <= 0) {
         this.afterimageTimer = 0.036;
@@ -1810,7 +1833,7 @@ export class GameEngine {
       } else if (dist2D(this.playerWx, this.playerWy, drop.wx, drop.wy) <= 1.75) {
         this.pickupDrop(drop);
         this.moveTarget = null;
-        this.isMoving = false;
+        stopWalk();
         return;
       } else {
         this.moveTarget = { wx: drop.wx, wy: drop.wy };
@@ -1824,7 +1847,7 @@ export class GameEngine {
         this.shrineTargetId = null;
       } else if (dist2D(this.playerWx, this.playerWy, sh.wx, sh.wy) <= 1.9) {
         this.openShrine(sh);
-        this.isMoving = false;
+        stopWalk();
         return;
       } else {
         this.moveTarget = { wx: sh.wx, wy: sh.wy };
@@ -1840,7 +1863,7 @@ export class GameEngine {
         const engage = CHARACTERS[this.characterId].basicAttack.engageRange;
         const d = dist2D(this.playerWx, this.playerWy, mon.wx, mon.wy);
         if (d <= engage + mon.radius) {
-          this.isMoving = false;
+          stopWalk();
           this.moveTarget = null;
           this.castBasicAttack(mon.wx, mon.wy);
           return;
@@ -1855,12 +1878,13 @@ export class GameEngine {
       const rawWx = this.joyX + this.joyY;
       const rawWy = this.joyY - this.joyX;
       const len = Math.hypot(rawWx, rawWy) || 1;
-      const speed = this.stats.moveSpeed * Math.min(1, joyMag) * dt;
+      const moveSpd = this.stats.moveSpeed * Math.min(1, joyMag);
+      const speed = moveSpd * dt;
       this.playerFacing = Math.atan2(rawWy, rawWx);
       const res = moveWithSlide(this.map, this.playerWx, this.playerWy, (rawWx / len) * speed, (rawWy / len) * speed, 0.3);
       this.playerWx = res.wx;
       this.playerWy = res.wy;
-      this.isMoving = true;
+      stepWalk(moveSpd);
       this.moveAnimTime += dt * Math.max(0.75, Math.min(1.15, joyMag));
       tickDust();
       return;
@@ -1872,19 +1896,19 @@ export class GameEngine {
       const d = Math.hypot(dx, dy);
       if (d <= 0.14) {
         this.moveTarget = null;
-        this.isMoving = false;
+        stopWalk();
       } else {
         const step = Math.min(d, this.stats.moveSpeed * dt);
         this.playerFacing = Math.atan2(dy, dx);
         const res = moveWithSlide(this.map, this.playerWx, this.playerWy, (dx / d) * step, (dy / d) * step, 0.3);
         this.playerWx = res.wx;
         this.playerWy = res.wy;
-        this.isMoving = true;
+        stepWalk(this.stats.moveSpeed);
         this.moveAnimTime += dt;
         tickDust();
       }
     } else {
-      this.isMoving = false;
+      stopWalk();
       this.moveAnimTime += dt * 0.65;
     }
   }
@@ -1995,6 +2019,7 @@ export class GameEngine {
           m.wx = res.wx;
           m.wy = res.wy;
           m.isMoving = true;
+          m.walkTime = (m.walkTime ?? 0) + dt * ((m.speed * slowMult) / 2.05) * 7.2;
 
           if (dist2D(m.wx, m.wy, this.camWx, this.camWy) < 12) {
             m.stepDustTimer = (m.stepDustTimer ?? 0) - dt;
@@ -2357,6 +2382,7 @@ export class GameEngine {
           facing: this.playerFacing,
           isMoving: this.isMoving,
           moveTime: this.moveAnimTime,
+          walkTime: this.playerWalkTime,
           attackSwing: this.attackSwing,
           comboStep: this.comboStep,
           hitFlash: this.hitFlash,

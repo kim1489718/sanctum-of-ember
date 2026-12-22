@@ -8,12 +8,18 @@ export type SpriteKey =
   | 'hell_demon'
   | 'boss_belial';
 
+export const WALK_FRAMES = 4;
+
 export interface SpriteAsset {
   key: SpriteKey;
   img: HTMLImageElement;
   loaded: boolean;
   whiteMask: HTMLCanvasElement | null;
   tintMasks: Map<string, HTMLCanvasElement>;
+  walkImg: HTMLImageElement;
+  walkLoaded: boolean;
+  walkWhiteMask: HTMLCanvasElement | null;
+  walkTintMasks: Map<string, HTMLCanvasElement>;
 }
 
 const ALL_KEYS: SpriteKey[] = [
@@ -48,12 +54,17 @@ export function preloadSprites(): void {
   started = true;
   for (const key of ALL_KEYS) {
     const img = new Image();
+    const walkImg = new Image();
     const asset: SpriteAsset = {
       key,
       img,
       loaded: false,
       whiteMask: null,
       tintMasks: new Map(),
+      walkImg,
+      walkLoaded: false,
+      walkWhiteMask: null,
+      walkTintMasks: new Map(),
     };
     cache.set(key, asset);
     img.onload = () => {
@@ -61,6 +72,12 @@ export function preloadSprites(): void {
       asset.whiteMask = buildSilhouetteMask(img, '#ffffff');
     };
     img.src = `assets/sprites/${key}.png`;
+
+    walkImg.onload = () => {
+      asset.walkLoaded = true;
+      asset.walkWhiteMask = buildSilhouetteMask(walkImg, '#ffffff');
+    };
+    walkImg.src = `assets/sprites/${key}_walk.png`;
   }
 }
 
@@ -76,5 +93,15 @@ export function getTintMask(key: SpriteKey, color: string): HTMLCanvasElement | 
   if (existing) return existing;
   const built = buildSilhouetteMask(asset.img, color);
   asset.tintMasks.set(color, built);
+  return built;
+}
+
+export function getWalkTintMask(key: SpriteKey, color: string): HTMLCanvasElement | null {
+  const asset = getSprite(key);
+  if (!asset || !asset.walkLoaded) return null;
+  const existing = asset.walkTintMasks.get(color);
+  if (existing) return existing;
+  const built = buildSilhouetteMask(asset.walkImg, color);
+  asset.walkTintMasks.set(color, built);
   return built;
 }
