@@ -458,23 +458,14 @@ export function rollMonsterDrops(monster: Monster, playerLevel: number): GroundD
       : randInt(22, 95);
   drops.push(makeDrop('gold', monster.wx, monster.wy, `${goldAmt} 골드`, { goldAmount: goldAmt }));
 
-  // Potion chance
-  if (monster.isBoss) {
-    drops.push(makeDrop('potion_hp', monster.wx, monster.wy, '생명력 물약'));
-    drops.push(makeDrop('potion_mp', monster.wx, monster.wy, '마나 물약'));
-  } else if (Math.random() < (monster.isElite ? 0.65 : 0.34)) {
-    const isHp = Math.random() < 0.58;
-    drops.push(makeDrop(isHp ? 'potion_hp' : 'potion_mp', monster.wx, monster.wy, isHp ? '생명력 물약' : '마나 물약'));
-  }
-
-  // Equipment drops
+  // Equipment drops scaled smoothly to stage/player level
   if (monster.isBoss) {
     const u = generateEquipment(dropLevel + 1, 'unique');
     const r = generateEquipment(dropLevel + 1, 'rare');
-    const m = generateEquipment(dropLevel, Math.random() < 0.35 ? 'rare' : 'magic');
+    const m = generateEquipment(dropLevel, Math.random() < 0.4 ? 'rare' : 'magic');
     [u, r, m].forEach((item) => drops.push(makeDrop('item', monster.wx, monster.wy, item.name, { item })));
   } else if (monster.isElite) {
-    const e1 = generateEquipment(dropLevel, Math.random() < 0.25 ? 'unique' : 'rare');
+    const e1 = generateEquipment(dropLevel, Math.random() < 0.28 ? 'unique' : 'rare');
     const e2 = generateEquipment(dropLevel);
     [e1, e2].forEach((item) => drops.push(makeDrop('item', monster.wx, monster.wy, item.name, { item })));
   } else if (Math.random() < 0.72) {
@@ -486,11 +477,10 @@ export function rollMonsterDrops(monster: Monster, playerLevel: number): GroundD
 }
 
 export function rollShrineDrops(wx: number, wy: number, playerLevel: number): GroundDrop[] {
-  const gold = randInt(90, 160);
+  const gold = randInt(90 + playerLevel * 12, 160 + playerLevel * 20);
   const item = generateEquipment(playerLevel, Math.random() < 0.35 ? 'unique' : 'rare');
   return [
     makeDrop('gold', wx, wy, `${gold} 골드`, { goldAmount: gold }),
-    makeDrop('potion_hp', wx, wy, '생명력 물약'),
     makeDrop('item', wx, wy, item.name, { item }),
   ];
 }

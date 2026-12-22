@@ -136,19 +136,19 @@ export function MobileTouchControls({
 
       {/* Right 5-Button Radial Action Pad */}
       <div id="mobile-action-pad" className="mobile-action-pad">
-        {/* Smart Loot / Shrine Button */}
+        {/* Smart Loot / Shrine / Portal Button */}
         <button
           id="mobile-btn-pickup"
           type="button"
-          className={`m-action-btn m-btn-pickup ${hud.nearbyLootCount > 0 ? 'has-loot' : ''}`}
+          className={`m-action-btn m-btn-pickup ${hud.portalOpen ? 'is-portal' : hud.nearbyLootCount > 0 ? 'has-loot' : ''}`}
           onClick={(e) => {
             e.stopPropagation();
             onPickup();
           }}
-          title={hud.nearestLootLabel ? `${hud.nearestLootLabel} 줍기` : '주변 전리품 줍기'}
+          title={hud.nearestLootLabel ? `${hud.nearestLootLabel}` : '주변 전리품 줍기 / 포탈 이동'}
         >
-          <span className="m-btn-label">줍기</span>
-          {hud.nearbyLootCount > 0 && (
+          <span className="m-btn-label">{hud.portalOpen ? '포탈' : '줍기'}</span>
+          {!hud.portalOpen && hud.nearbyLootCount > 0 && (
             <span className="m-loot-badge">{hud.nearbyLootCount}</span>
           )}
         </button>

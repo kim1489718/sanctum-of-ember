@@ -16,10 +16,14 @@ WALK_SPECS = [
     ("skeleton_mage", f"{RAW_DIR}/walk_skeleton_mage_raw_1797920569092.jpg", 340),
     ("hell_demon", f"{RAW_DIR}/walk_hell_demon_raw_1797920579177.jpg", 370),
     ("boss_belial", f"{RAW_DIR}/walk_boss_belial_raw_1797920581916.jpg", 440),
+    ("boss_wood", f"{RAW_DIR}/walk_boss_wood_raw_1797936377882.jpg", 420),
+    ("boss_water", f"{RAW_DIR}/walk_boss_water_raw_1797936379355.jpg", 420),
+    ("boss_earth", f"{RAW_DIR}/walk_boss_earth_raw_1797936380338.jpg", 420),
+    ("boss_fire", "", 420),
 ]
 
 # Actors listed here bypass AI strip and use anatomical part separation fallback
-FORCE_PART_FALLBACK = set()
+FORCE_PART_FALLBACK = {"boss_fire"}
 
 
 def clamp(v: float, lo: float = 0.0, hi: float = 255.0) -> int:

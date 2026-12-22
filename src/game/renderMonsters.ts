@@ -1,5 +1,63 @@
-import type { Monster } from '../types/game';
+import type { DungeonTheme, Monster } from '../types/game';
 import { getSprite, WALK_FRAMES } from './sprites';
+
+function getBossPalette(elem?: DungeonTheme): {
+  primary: string;
+  secondary: string;
+  reticle: string;
+  bar: string;
+  glowRgb: string;
+  glowMidRgb: string;
+} {
+  if (elem === 'wood') {
+    return {
+      primary: '#4ce85c',
+      secondary: '#b6e61e',
+      reticle: '#66f06e',
+      bar: '#38c848',
+      glowRgb: '72, 232, 92',
+      glowMidRgb: '34, 138, 48',
+    };
+  }
+  if (elem === 'water') {
+    return {
+      primary: '#26c2f0',
+      secondary: '#9ef2ff',
+      reticle: '#38d2f5',
+      bar: '#1e9ce0',
+      glowRgb: '56, 210, 245',
+      glowMidRgb: '24, 108, 198',
+    };
+  }
+  if (elem === 'earth') {
+    return {
+      primary: '#f5b822',
+      secondary: '#ffe680',
+      reticle: '#ffd04d',
+      bar: '#e59d12',
+      glowRgb: '245, 184, 34',
+      glowMidRgb: '168, 108, 18',
+    };
+  }
+  if (elem === 'fire') {
+    return {
+      primary: '#ff5a14',
+      secondary: '#ffd24c',
+      reticle: '#ff7b24',
+      bar: '#e84314',
+      glowRgb: '255, 102, 24',
+      glowMidRgb: '198, 36, 12',
+    };
+  }
+  return {
+    primary: '#ff7b00',
+    secondary: '#ff383c',
+    reticle: '#ff8a24',
+    bar: '#ff5f18',
+    glowRgb: '255, 118, 22',
+    glowMidRgb: '198, 42, 16',
+  };
+}
 
 export function drawMonsterSprite(
   ctx: CanvasRenderingContext2D,
@@ -11,9 +69,12 @@ export function drawMonsterSprite(
 ): void {
   const isoDx = Math.cos(m.facing) - Math.sin(m.facing);
   const dirX = isoDx < -0.05 ? -1 : 1;
+  const bossPal = getBossPalette(m.bossElement);
 
   const baseSize = m.isBoss
-    ? 182
+    ? m.kind === 'boss_belial'
+      ? 188
+      : 176
     : m.kind === 'hell_demon'
       ? 124
       : m.kind === 'skeleton_mage'
@@ -60,6 +121,12 @@ export function drawMonsterSprite(
     stretchY = 1;
   }
 
+  // Boss spinning axe dash whirl hint for Terra
+  const isSpinDash = Boolean(m.isBoss && m.kind === 'boss_earth' && (m.dashTimer ?? 0) > 0);
+  if (isSpinDash) {
+    lungeX += Math.sin(time * 36) * 4;
+  }
+
   tilt = Math.max(-0.08, Math.min(0.08, tilt));
 
   ctx.save();
@@ -77,6 +144,26 @@ export function drawMonsterSprite(
   ctx.ellipse(lungeX * dirX * 0.4, 3, 22 * scaleFactor * shScale, 10.5 * scaleFactor * shScale, 0, 0, Math.PI * 2);
   ctx.fill();
 
+  // Boss spinning whirlwind ring when Terra performs axe spin dash
+  if (isSpinDash && !m.dead) {
+    ctx.save();
+    ctx.translate(0, -28);
+    ctx.scale(1, 0.45);
+    ctx.rotate(time * 16);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = '#ffd04d';
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.arc(0, 0, 68, 0, Math.PI * 1.35);
+    ctx.stroke();
+    ctx.strokeStyle = '#fff5c0';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(0, 0, 72, Math.PI, Math.PI * 2.2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // Electric cyan slow aura ring under feet when slowed by Sylvia's thunder arrow rain
   if (m.slowTimer > 0 && !m.dead) {
     ctx.save();
@@ -92,14 +179,14 @@ export function drawMonsterSprite(
   // Target selection reticle
   if (isTarget && !m.dead) {
     ctx.save();
-    ctx.strokeStyle = m.isBoss ? '#ff8a24' : '#ff383c';
+    ctx.strokeStyle = m.isBoss ? bossPal.reticle : '#ff383c';
     ctx.lineWidth = 2.4;
     ctx.beginPath();
     ctx.ellipse(0, 3, 29 * scaleFactor, 13.5 * scaleFactor, 0, 0, Math.PI * 2);
     ctx.stroke();
 
     ctx.globalCompositeOperation = 'lighter';
-    ctx.strokeStyle = m.isBoss ? 'rgba(255, 138, 36, 0.5)' : 'rgba(255, 68, 56, 0.45)';
+    ctx.strokeStyle = m.isBoss ? `rgba(${bossPal.glowRgb}, 0.52)` : 'rgba(255, 68, 56, 0.45)';
     ctx.lineWidth = 6;
     ctx.beginPath();
     ctx.ellipse(0, 3, 29 * scaleFactor, 13.5 * scaleFactor, 0, 0, Math.PI * 2);
@@ -107,15 +194,15 @@ export function drawMonsterSprite(
     ctx.restore();
   }
 
-  // Elite / Boss warm fiery underglow
+  // Elite / Boss elemental underglow aura
   if ((m.isElite || m.isBoss) && !m.dead) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const pulse = 0.8 + Math.sin(time * 5.2 + m.animTime) * 0.2;
     const aura = ctx.createRadialGradient(0, -size * 0.42, 6, 0, -size * 0.42, size * 0.62);
     if (m.isBoss) {
-      aura.addColorStop(0, `rgba(255, 118, 22, ${0.28 * pulse})`);
-      aura.addColorStop(0.55, `rgba(198, 42, 16, ${0.14 * pulse})`);
+      aura.addColorStop(0, `rgba(${bossPal.glowRgb}, ${0.3 * pulse})`);
+      aura.addColorStop(0.55, `rgba(${bossPal.glowMidRgb}, ${0.15 * pulse})`);
       aura.addColorStop(1, 'rgba(0,0,0,0)');
     } else {
       aura.addColorStop(0, `rgba(245, 212, 66, ${0.22 * pulse})`);
@@ -161,13 +248,13 @@ export function drawMonsterSprite(
       ctx.globalAlpha = 1;
     }
   } else {
-    ctx.fillStyle = m.kind.startsWith('skeleton') ? '#b5a998' : '#7a201d';
+    ctx.fillStyle = m.kind.startsWith('skeleton') ? '#b5a998' : m.isBoss ? bossPal.primary : '#7a201d';
     ctx.beginPath();
     ctx.ellipse(0, -size * 0.4, size * 0.22, size * 0.34, 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Danger telegraph glint during windup + additive red cleave crescent on strike
+  // Danger telegraph glint during windup + elemental cleave/whip crescent on strike
   if (attackPhase === 'windup') {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -176,23 +263,24 @@ export function drawMonsterSprite(
     const gy = -size * 0.56;
     const g = ctx.createRadialGradient(gx, gy, 1, gx, gy, r * 2);
     g.addColorStop(0, '#fff4cc');
-    g.addColorStop(0.45, m.isBoss ? '#ff8a24' : '#ff3c28');
+    g.addColorStop(0.45, m.isBoss ? bossPal.primary : '#ff3c28');
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.arc(gx, gy, r * 2, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
-  } else if (attackPhase === 'strike' && m.kind !== 'skeleton_mage') {
+  } else if (attackPhase === 'strike' && m.kind !== 'skeleton_mage' && m.kind !== 'boss_water') {
     ctx.save();
     ctx.translate(size * 0.1, -size * 0.42);
     ctx.globalCompositeOperation = 'lighter';
     ctx.globalAlpha = Math.sin(attackK * Math.PI) * 0.85;
-    ctx.strokeStyle = m.isBoss ? '#ff7b00' : '#ff383c';
-    ctx.lineWidth = (m.isBoss ? 14 : 9) * (1 - attackK * 0.5);
+    ctx.strokeStyle = m.isBoss ? bossPal.primary : '#ff383c';
+    ctx.lineWidth = (m.isBoss ? (m.kind === 'boss_wood' ? 10 : 14) : 9) * (1 - attackK * 0.5);
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.arc(0, 0, size * 0.44, -1.25 + attackK * 0.6, 0.95 + attackK * 0.4);
+    const arcR = m.kind === 'boss_wood' ? size * 0.62 : size * 0.44;
+    ctx.arc(0, 0, arcR, -1.25 + attackK * 0.6, 0.95 + attackK * 0.4);
     ctx.stroke();
     ctx.restore();
   }
@@ -243,18 +331,18 @@ export function drawMonsterSprite(
 
   // Overhead health bar
   if (!m.dead && (m.hp < m.maxHp || m.isElite || m.isBoss || isTarget)) {
-    const bw = m.isBoss ? 104 : m.isElite ? 66 : 46;
+    const bw = m.isBoss ? 108 : m.isElite ? 66 : 46;
     const bh = m.isBoss ? 8 : 5;
     const by = -size * 0.88 - 8;
     const pct = Math.max(0, m.hp / m.maxHp);
 
     ctx.fillStyle = 'rgba(10, 8, 8, 0.9)';
-    ctx.strokeStyle = m.isBoss ? '#f5b822' : m.isElite ? '#f5d442' : '#574232';
+    ctx.strokeStyle = m.isBoss ? bossPal.reticle : m.isElite ? '#f5d442' : '#574232';
     ctx.lineWidth = 1.2;
     ctx.fillRect(-bw / 2 - 1, by - 1, bw + 2, bh + 2);
     ctx.strokeRect(-bw / 2 - 1, by - 1, bw + 2, bh + 2);
 
-    ctx.fillStyle = m.isBoss ? '#ff5f18' : m.isElite ? '#eb3f24' : '#c92329';
+    ctx.fillStyle = m.isBoss ? bossPal.bar : m.isElite ? '#eb3f24' : '#c92329';
     ctx.fillRect(-bw / 2, by, bw * pct, bh);
     ctx.fillStyle = 'rgba(255,255,255,0.22)';
     ctx.fillRect(-bw / 2, by, bw * pct, bh * 0.4);

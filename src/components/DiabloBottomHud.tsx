@@ -190,31 +190,47 @@ export function DiabloBottomHud({
 
           <div className="hud-divider" />
 
-          {/* Potion Belt */}
+          {/* Infinite Cooldown Potion Skills (5s CD) */}
           <div className="potion-belt">
             <button
               id="potion-btn-hp"
               type="button"
-              className="potion-slot hp"
+              className={`potion-slot hp ${hud.hpPotionCd > 0 ? 'on-cd' : ''}`}
               onClick={onDrinkHp}
-              disabled={hud.hpPotions <= 0}
-              title="생명력 물약 [Q] — 체력 48% 즉시 회복"
+              title="생명력 물약 [Q] — 무제한 · 체력 48% 즉시 회복 (재사용 대기 5초)"
             >
               <span className="potion-key">Q</span>
               <div className="potion-flask flask-hp" />
-              <span className="potion-count">{hud.hpPotions}</span>
+              <span className="potion-count">∞</span>
+              {hud.hpPotionCd > 0 && (
+                <div className="potion-cd-overlay">
+                  <div
+                    className="potion-cd-fill"
+                    style={{ height: `${Math.min(100, (hud.hpPotionCd / Math.max(0.1, hud.hpPotionMaxCd)) * 100)}%` }}
+                  />
+                  <span className="potion-cd-text">{hud.hpPotionCd.toFixed(1)}</span>
+                </div>
+              )}
             </button>
             <button
               id="potion-btn-mp"
               type="button"
-              className="potion-slot mp"
+              className={`potion-slot mp ${hud.mpPotionCd > 0 ? 'on-cd' : ''}`}
               onClick={onDrinkMp}
-              disabled={hud.mpPotions <= 0}
-              title="마나 물약 [W] — 마나 55% 즉시 회복"
+              title="마나 물약 [W] — 무제한 · 마나 55% 즉시 회복 (재사용 대기 5초)"
             >
               <span className="potion-key">W</span>
               <div className="potion-flask flask-mp" />
-              <span className="potion-count">{hud.mpPotions}</span>
+              <span className="potion-count">∞</span>
+              {hud.mpPotionCd > 0 && (
+                <div className="potion-cd-overlay">
+                  <div
+                    className="potion-cd-fill"
+                    style={{ height: `${Math.min(100, (hud.mpPotionCd / Math.max(0.1, hud.mpPotionMaxCd)) * 100)}%` }}
+                  />
+                  <span className="potion-cd-text">{hud.mpPotionCd.toFixed(1)}</span>
+                </div>
+              )}
             </button>
           </div>
 

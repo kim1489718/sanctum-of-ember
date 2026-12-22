@@ -11,7 +11,10 @@ interface InventoryPanelProps {
   onUnequipSlot: (slot: EquipSlot) => void;
   onSalvageItem: (itemId: string) => void;
   onAutoEquip: () => void;
-  onSalvageNormals: () => void;
+  onBatchSalvage: () => void;
+  onToggleAutoEquip: () => void;
+  onToggleAutoSalvage: () => void;
+  onToggleSalvageRarity: (rarity: 'normal' | 'magic' | 'rare') => void;
 }
 
 const EQUIP_SLOTS: { slot: EquipSlot; posClass: string }[] = [
@@ -30,7 +33,10 @@ export function InventoryPanel({
   onUnequipSlot,
   onSalvageItem,
   onAutoEquip,
-  onSalvageNormals,
+  onBatchSalvage,
+  onToggleAutoEquip,
+  onToggleAutoSalvage,
+  onToggleSalvageRarity,
 }: InventoryPanelProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedSource, setSelectedSource] = useState<'bag' | 'equipped'>('bag');
@@ -38,6 +44,9 @@ export function InventoryPanel({
   if (!hud.inventoryOpen) return null;
 
   const cfg = CHARACTERS[hud.characterId];
+  const salvageMatchCount = hud.inventory.filter(
+    (i) => i.rarity !== 'unique' && hud.salvageRarities[i.rarity]
+  ).length;
   const selectedItem: EquipItem | null =
     selectedSource === 'bag'
       ? hud.inventory.find((i) => i.id === selectedId) ?? hud.inventory[0] ?? null
@@ -134,10 +143,59 @@ export function InventoryPanel({
               <button id="btn-auto-equip" type="button" className="mini-btn gold" onClick={onAutoEquip}>
                 최적 자동 장착
               </button>
-              <button id="btn-salvage-normal" type="button" className="mini-btn" onClick={onSalvageNormals}>
-                일반 분해
+              <button id="btn-batch-salvage" type="button" className="mini-btn" onClick={onBatchSalvage}>
+                일괄 분해 ({salvageMatchCount})
               </button>
             </div>
+          </div>
+
+          <div className="loot-filter-bar" role="group" aria-label="자동 장착 및 분해 필터">
+            <label className={`filter-chip ${hud.autoEquipEnabled ? 'on' : ''}`}>
+              <input
+                id="toggle-auto-equip"
+                type="checkbox"
+                checked={hud.autoEquipEnabled}
+                onChange={onToggleAutoEquip}
+              />
+              <span>자동 장착</span>
+            </label>
+            <label className={`filter-chip ${hud.autoSalvageEnabled ? 'on' : ''}`}>
+              <input
+                id="toggle-auto-salvage"
+                type="checkbox"
+                checked={hud.autoSalvageEnabled}
+                onChange={onToggleAutoSalvage}
+              />
+              <span>자동 분해</span>
+            </label>
+            <span className="filter-sep" aria-hidden="true">|</span>
+            <label className={`filter-chip rarity-chip-normal ${hud.salvageRarities.normal ? 'on' : ''}`}>
+              <input
+                id="filter-normal"
+                type="checkbox"
+                checked={hud.salvageRarities.normal}
+                onChange={() => onToggleSalvageRarity('normal')}
+              />
+              <span>일반</span>
+            </label>
+            <label className={`filter-chip rarity-chip-magic ${hud.salvageRarities.magic ? 'on' : ''}`}>
+              <input
+                id="filter-magic"
+                type="checkbox"
+                checked={hud.salvageRarities.magic}
+                onChange={() => onToggleSalvageRarity('magic')}
+              />
+              <span>매직</span>
+            </label>
+            <label className={`filter-chip rarity-chip-rare ${hud.salvageRarities.rare ? 'on' : ''}`}>
+              <input
+                id="filter-rare"
+                type="checkbox"
+                checked={hud.salvageRarities.rare}
+                onChange={() => onToggleSalvageRarity('rare')}
+              />
+              <span>레어</span>
+            </label>
           </div>
 
           <div className="bag-grid">
@@ -249,9 +307,9 @@ export function InventoryPanel({
           </>
         ) : (
           <div className="inspector-empty">
-            몬스터를 처치해 떨어진 장비를 클릭해 줍고,
+            전리품 근처로 이동하면 자석처럼 자동 습득되며,
             <br />
-            이곳에서 비교 및 장착할 수 있습니다.
+            더 강한 장비 자동 장착 및 등급별 자동 분해를 지원합니다.
           </div>
         )}
       </div>

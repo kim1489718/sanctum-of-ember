@@ -1,5 +1,6 @@
 import type {
   AoeVfx,
+  BossHazardZone,
   FloatingText,
   GroundCrack,
   ImpactFlash,
@@ -648,6 +649,212 @@ export function renderAoeVfx(
   }
 }
 
+export function renderBossHazards(
+  ctx: CanvasRenderingContext2D,
+  hazards: BossHazardZone[],
+  camWx: number,
+  camWy: number,
+  viewW: number,
+  viewH: number,
+  time: number
+): void {
+  for (const hz of hazards) {
+    const s = worldToScreen(hz.wx, hz.wy, camWx, camWy, viewW, viewH);
+    if (s.x < -260 || s.x > viewW + 260 || s.y < -200 || s.y > viewH + 200) continue;
+
+    const rx = hz.radius * 72;
+    const isTelegraph = hz.age < hz.telegraphDuration;
+    const tp = Math.min(1, hz.age / Math.max(0.05, hz.telegraphDuration));
+    const activeAge = Math.max(0, hz.age - hz.telegraphDuration);
+    const ap = Math.min(1, activeAge / Math.max(0.05, hz.activeDuration));
+    const fadeOut = isTelegraph ? 1 : ap > 0.72 ? (1 - ap) / 0.28 : 1;
+
+    ctx.save();
+    ctx.translate(s.x, s.y);
+
+    const warnCol =
+      hz.kind === 'vine_snare'
+        ? '#58e858'
+        : hz.kind === 'water_vortex'
+          ? '#38d2f5'
+          : hz.kind === 'crystal_fall'
+            ? '#f5b822'
+            : '#ff5a14';
+
+    if (isTelegraph) {
+      // Crisp pulsing warning ring + growing inner fill
+      ctx.save();
+      ctx.scale(1, 0.5);
+      ctx.fillStyle = warnCol;
+      ctx.globalAlpha = 0.14 + tp * 0.22;
+      ctx.beginPath();
+      ctx.arc(0, 0, rx * (0.2 + tp * 0.8), 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = warnCol;
+      ctx.globalAlpha = 0.72 + Math.sin(time * 22) * 0.25;
+      ctx.lineWidth = 3.5;
+      ctx.setLineDash([10, 6]);
+      ctx.beginPath();
+      ctx.arc(0, 0, rx, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      // Falling golden crystal shard during final 0.45s of crystal_fall telegraph
+      if (hz.kind === 'crystal_fall' && tp > 0.42) {
+        const dropK = (tp - 0.42) / 0.58;
+        const cy = -240 * (1 - dropK);
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.fillStyle = '#ffe066';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(0, cy + 28);
+        ctx.lineTo(-14, cy - 8);
+        ctx.lineTo(-6, cy - 52);
+        ctx.lineTo(6, cy - 52);
+        ctx.lineTo(14, cy - 8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.restore();
+      continue;
+    }
+
+    // Active hazard zone visuals
+    if (hz.kind === 'vine_snare') {
+      ctx.save();
+      ctx.scale(1, 0.52);
+      ctx.globalAlpha = 0.88 * fadeOut;
+      const g = ctx.createRadialGradient(0, 0, 8, 0, 0, rx);
+      g.addColorStop(0, 'rgba(34, 128, 38, 0.52)');
+      g.addColorStop(0.75, 'rgba(72, 200, 62, 0.34)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, rx, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Twisting thorny emerald vine coils
+      ctx.strokeStyle = '#2d8a32';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(0, 0, rx * 0.86, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#b6e61e';
+      ctx.lineWidth = 2.2;
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + time * 0.8;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * rx * 0.25, Math.sin(a) * rx * 0.25);
+        ctx.quadraticCurveTo(
+          Math.cos(a + 0.5) * rx * 0.6,
+          Math.sin(a + 0.5) * rx * 0.6,
+          Math.cos(a) * rx * 0.96,
+          Math.sin(a) * rx * 0.96
+        );
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (hz.kind === 'water_vortex') {
+      ctx.save();
+      ctx.scale(1, 0.52);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.9 * fadeOut;
+      const g = ctx.createRadialGradient(0, 0, 6, 0, 0, rx * 1.1);
+      g.addColorStop(0, 'rgba(200, 250, 255, 0.55)');
+      g.addColorStop(0.45, 'rgba(38, 194, 240, 0.42)');
+      g.addColorStop(0.85, 'rgba(18, 92, 198, 0.26)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, rx * 1.1, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.rotate(-time * 3.8);
+      for (let i = 0; i < 3; i++) {
+        ctx.strokeStyle = i === 0 ? '#ffffff' : '#38d2f5';
+        ctx.lineWidth = i === 0 ? 3 : 5;
+        ctx.beginPath();
+        ctx.arc(0, 0, rx * (0.35 + i * 0.24), i * 1.7, i * 1.7 + Math.PI * 1.35);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Bobbing translucent cyan jellyfish silhouettes drifting above whirlpool
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.72 * fadeOut;
+      for (let j = 0; j < 2; j++) {
+        const ang = time * 1.6 + j * Math.PI;
+        const jx = Math.cos(ang) * rx * 0.42;
+        const jy = -28 + Math.sin(time * 4 + j) * 8 + Math.sin(ang) * 14;
+        ctx.fillStyle = '#5ee6ff';
+        ctx.beginPath();
+        ctx.ellipse(jx, jy, 11, 7, 0, Math.PI, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#a8f2ff';
+        ctx.lineWidth = 1.4;
+        for (let tIdx = -1; tIdx <= 1; tIdx++) {
+          ctx.beginPath();
+          ctx.moveTo(jx + tIdx * 4, jy);
+          ctx.lineTo(jx + tIdx * 5 + Math.sin(time * 6 + tIdx) * 3, jy + 14);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    } else if (hz.kind === 'crystal_fall') {
+      // Bursting golden crystal spikes shattering on impact
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = fadeOut;
+      const spread = ap * 24;
+      drawStarFlare(ctx, 0, -6, 32 * (1 - ap * 0.5), '#f5b822', fadeOut);
+      ctx.fillStyle = '#ffd04d';
+      ctx.strokeStyle = '#fff8d0';
+      ctx.lineWidth = 1.6;
+      [-24, -10, 6, 22].forEach((ox, idx) => {
+        const h = (idx % 2 === 0 ? 48 : 34) * (1 - ap * 0.45);
+        ctx.beginPath();
+        ctx.moveTo(ox - 8, 2);
+        ctx.lineTo(ox + (ox > 0 ? spread * 0.3 : -spread * 0.3), -h);
+        ctx.lineTo(ox + 8, 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      });
+      ctx.restore();
+    } else {
+      // lava_pool or hellfire_nova
+      ctx.save();
+      ctx.scale(1, 0.52);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.92 * fadeOut;
+      const g = ctx.createRadialGradient(0, 0, 8, 0, 0, rx * 1.05);
+      g.addColorStop(0, 'rgba(255, 240, 140, 0.72)');
+      g.addColorStop(0.45, 'rgba(255, 92, 16, 0.6)');
+      g.addColorStop(0.85, 'rgba(178, 28, 10, 0.36)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, rx * 1.05, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = '#ff9824';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, 0, rx * (0.9 + Math.sin(time * 8) * 0.04), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+}
+
 export function renderProjectiles(
   ctx: CanvasRenderingContext2D,
   projectiles: Projectile[],
@@ -671,7 +878,6 @@ export function renderProjectiles(
       const len = isPierce ? 48 : 38;
       ctx.rotate(ang);
 
-      // Luminous comet slipstream tail
       const tail = ctx.createLinearGradient(8, 0, -len, 0);
       tail.addColorStop(0, pr.coreColor);
       tail.addColorStop(0.45, pr.color);
@@ -684,7 +890,6 @@ export function renderProjectiles(
       ctx.closePath();
       ctx.fill();
 
-      // Shaft glow + incandescent white energy arrow
       ctx.strokeStyle = pr.color;
       ctx.lineWidth = isPierce ? 6 : 4;
       ctx.lineCap = 'round';
@@ -697,7 +902,6 @@ export function renderProjectiles(
       ctx.lineWidth = isPierce ? 2.6 : 1.8;
       ctx.stroke();
 
-      // Sharp chevron arrowhead
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
       ctx.moveTo(22, 0);
@@ -707,7 +911,6 @@ export function renderProjectiles(
       ctx.closePath();
       ctx.fill();
 
-      // Electric fletching wing ticks
       ctx.strokeStyle = pr.coreColor;
       ctx.lineWidth = 1.6;
       ctx.beginPath();
@@ -717,7 +920,6 @@ export function renderProjectiles(
       ctx.lineTo(-22, 6);
       ctx.stroke();
 
-      // Crackling spark zig-zag around piercing arrow
       if (isPierce) {
         ctx.strokeStyle = '#a8f2ff';
         ctx.lineWidth = 1.5;
@@ -728,6 +930,29 @@ export function renderProjectiles(
         ctx.lineTo(14, 2);
         ctx.stroke();
       }
+      ctx.restore();
+      continue;
+    }
+
+    if (pr.kind === 'blade_wave') {
+      ctx.rotate(ang);
+      drawTaperedCrescent(ctx, 22, -1.05, 1.05, 16, pr.color);
+      drawTaperedCrescent(ctx, 24, -0.82, 0.82, 7, '#ffffff');
+      ctx.restore();
+      continue;
+    }
+
+    if (pr.kind === 'spore') {
+      const pulse = 0.85 + Math.sin(pr.life * 14) * 0.15;
+      const g = ctx.createRadialGradient(0, 0, 2, 0, 0, 22 * pulse);
+      g.addColorStop(0, '#f2ffd0');
+      g.addColorStop(0.35, pr.coreColor);
+      g.addColorStop(0.7, pr.color);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, 22 * pulse, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
       continue;
     }
@@ -789,9 +1014,9 @@ export function renderParticles(
   viewW: number,
   viewH: number
 ): void {
-  // Pass 1: Opaque / dark-outlined bone, blood, coin debris & soft footstep dust puffs
+  // Pass 1: Opaque / dark-outlined bone, blood, coin debris, sand motes & soft footstep dust puffs
   for (const p of particles) {
-    if (p.kind !== 'bone' && p.kind !== 'blood' && p.kind !== 'coin' && p.kind !== 'dust') continue;
+    if (p.kind !== 'bone' && p.kind !== 'blood' && p.kind !== 'coin' && p.kind !== 'dust' && p.kind !== 'sand') continue;
     const t = p.age / p.maxAge;
     if (t >= 1) continue;
     const s = worldToScreen(p.wx, p.wy, camWx, camWy, viewW, viewH, p.z);
@@ -805,6 +1030,16 @@ export function renderParticles(
       ctx.fillStyle = dg;
       ctx.beginPath();
       ctx.ellipse(s.x, s.y, r * 1.25, r * 0.72, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      continue;
+    }
+    if (p.kind === 'sand') {
+      const fade = t < 0.2 ? t / 0.2 : 1 - (t - 0.2) / 0.8;
+      ctx.globalAlpha = Math.max(0, fade * 0.58);
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, p.size, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
       continue;
@@ -828,17 +1063,43 @@ export function renderParticles(
     ctx.restore();
   }
 
-  // Pass 2: Additive luminous flame plumes, embers, velocity-stretched sparks, lightning & shockrings
+  // Pass 2: Additive luminous flame plumes, embers, fireflies, bubbles, sparks, lightning & shockrings
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   for (const p of particles) {
-    if (p.kind === 'bone' || p.kind === 'blood' || p.kind === 'coin' || p.kind === 'dust') continue;
+    if (p.kind === 'bone' || p.kind === 'blood' || p.kind === 'coin' || p.kind === 'dust' || p.kind === 'sand') continue;
     const t = p.age / p.maxAge;
     if (t >= 1) continue;
     const s = worldToScreen(p.wx, p.wy, camWx, camWy, viewW, viewH, p.z);
     const alpha = Math.pow(1 - t, 0.9);
 
-    if (p.kind === 'shockring') {
+    if (p.kind === 'firefly') {
+      const pulse = 0.55 + Math.sin(p.age * 7.5 + p.wx * 3.1) * 0.45;
+      const env = (t < 0.2 ? t / 0.2 : 1 - (t - 0.2) / 0.8) * pulse;
+      const r = p.size * 2.8;
+      const g = ctx.createRadialGradient(s.x, s.y, 0.5, s.x, s.y, r);
+      g.addColorStop(0, '#f2ffd0');
+      g.addColorStop(0.35, p.color);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = Math.max(0, env * 0.92);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (p.kind === 'bubble') {
+      const env = t < 0.15 ? t / 0.15 : 1 - (t - 0.15) / 0.85;
+      const r = p.size * (0.9 + t * 0.35);
+      ctx.globalAlpha = Math.max(0, env * 0.65);
+      ctx.strokeStyle = p.color;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#e8fcff';
+      ctx.beginPath();
+      ctx.arc(s.x - r * 0.32, s.y - r * 0.32, Math.max(0.8, r * 0.26), 0, Math.PI * 2);
+      ctx.fill();
+    } else if (p.kind === 'shockring') {
       ctx.save();
       ctx.translate(s.x, s.y);
       ctx.scale(1, 0.5);

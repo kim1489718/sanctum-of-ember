@@ -3353,4 +3353,479 @@ button {
   }
 }
 
+/* =========================================================================
+   22-STAGE ELEMENTAL THEMES, BOSS HUD/CUT-IN, POTION CD, LOOT FILTER & VICTORY
+   Strictly obsidian, antique brass, crimson, tangerine, sapphire, cyan,
+   emerald/lime (wood), and gold/ochre (earth) — no purple/violet.
+   ========================================================================= */
 
+/* Stage Badge & Portal Ready Pill */
+.stage-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: 0.02em;
+  border: 1px solid var(--brass-mid);
+  background: rgba(24, 19, 15, 0.9);
+  color: var(--brass-hi);
+  white-space: nowrap;
+}
+
+.stage-badge.theme-wood {
+  background: #112414;
+  border-color: #5ec94a;
+  color: #b8f28d;
+}
+
+.stage-badge.theme-water {
+  background: #0c2030;
+  border-color: #2fc6eb;
+  color: #9feaff;
+}
+
+.stage-badge.theme-earth {
+  background: #261c0b;
+  border-color: #e5b83b;
+  color: #ffe38a;
+}
+
+.stage-badge.theme-fire {
+  background: #2b1109;
+  border-color: #ff7420;
+  color: #ffc08a;
+}
+
+.stage-badge.theme-abyss {
+  background: #240e0b;
+  border-color: #e35324;
+  color: #ffd29c;
+}
+
+.portal-ready-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: #b8f6ff;
+  background: rgba(14, 48, 62, 0.88);
+  border: 1px solid #38d2eb;
+  box-shadow: 0 0 10px rgba(56, 210, 235, 0.35);
+  white-space: nowrap;
+}
+
+/* Boss Target Bar Portrait & Elemental Colors */
+.target-bar.has-portrait {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: min(430px, 100%);
+  padding: 5px 10px 6px 7px;
+}
+
+.target-boss-portrait {
+  width: 44px;
+  height: 44px;
+  border-radius: 4px;
+  object-fit: cover;
+  object-position: center top;
+  border: 1.5px solid var(--brass-hi);
+  background: #100c09;
+  flex-shrink: 0;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.75);
+}
+
+.target-bar-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.target-bar.is-boss.elem-wood {
+  border-color: #5edb46;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.72), 0 0 14px rgba(94, 219, 70, 0.24);
+}
+.target-bar.is-boss.elem-wood .target-boss-portrait {
+  border-color: #5edb46;
+}
+.target-bar.is-boss.elem-wood .target-name {
+  color: #b8f28d;
+}
+.target-bar.is-boss.elem-wood .target-hp-fill {
+  background: linear-gradient(180deg, #5edb46 0%, #37a324 62%, #227319 100%);
+}
+
+.target-bar.is-boss.elem-water {
+  border-color: #3ad0f5;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.72), 0 0 14px rgba(58, 208, 245, 0.26);
+}
+.target-bar.is-boss.elem-water .target-boss-portrait {
+  border-color: #3ad0f5;
+}
+.target-bar.is-boss.elem-water .target-name {
+  color: #9feaff;
+}
+.target-bar.is-boss.elem-water .target-hp-fill {
+  background: linear-gradient(180deg, #3ad0f5 0%, #1d90bd 62%, #11648a 100%);
+}
+
+.target-bar.is-boss.elem-earth {
+  border-color: #f5ca3c;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.72), 0 0 14px rgba(245, 202, 60, 0.24);
+}
+.target-bar.is-boss.elem-earth .target-boss-portrait {
+  border-color: #f5ca3c;
+}
+.target-bar.is-boss.elem-earth .target-name {
+  color: #ffe38a;
+}
+.target-bar.is-boss.elem-earth .target-hp-fill {
+  background: linear-gradient(180deg, #f5ca3c 0%, #cc9620 62%, #9c6a10 100%);
+}
+
+.target-bar.is-boss.elem-fire {
+  border-color: #ff7b1c;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.72), 0 0 14px rgba(255, 123, 28, 0.28);
+}
+.target-bar.is-boss.elem-fire .target-boss-portrait {
+  border-color: #ff7b1c;
+}
+.target-bar.is-boss.elem-fire .target-name {
+  color: #ffc08a;
+}
+.target-bar.is-boss.elem-fire .target-hp-fill {
+  background: linear-gradient(180deg, #ff7b1c 0%, #d4420e 62%, #a82208 100%);
+}
+
+.target-bar.is-boss.elem-abyss {
+  border-color: #ff5824;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.76), 0 0 16px rgba(255, 88, 36, 0.3);
+}
+.target-bar.is-boss.elem-abyss .target-boss-portrait {
+  border-color: #ff5824;
+}
+.target-bar.is-boss.elem-abyss .target-name {
+  color: #ffd29c;
+}
+.target-bar.is-boss.elem-abyss .target-hp-fill {
+  background: linear-gradient(180deg, #ff5824 0%, #c42316 62%, #8c1111 100%);
+}
+
+/* Boss Encounter Cut-In */
+.skill-cutin-overlay.is-boss-cutin {
+  width: min(620px, 84vw);
+  animation: bossCutinSlide 1.65s cubic-bezier(0.16, 0.88, 0.3, 1.02) forwards;
+}
+
+.is-boss-cutin .cutin-band {
+  height: 142px;
+  border-top-width: 4px;
+  border-bottom-width: 4px;
+  box-shadow: 0 16px 42px rgba(0, 0, 0, 0.9);
+}
+
+.is-boss-cutin .cutin-image {
+  object-position: center 24%;
+}
+
+@keyframes bossCutinSlide {
+  0% {
+    transform: translateX(-108%) skewX(-5deg);
+    opacity: 0;
+  }
+  14% {
+    transform: translateX(0) skewX(-5deg);
+    opacity: 1;
+  }
+  82% {
+    transform: translateX(10px) skewX(-5deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(-108%) skewX(-5deg);
+    opacity: 0;
+  }
+}
+
+.theme-boss_wood .cutin-band {
+  border-color: #5edb46;
+  background: linear-gradient(90deg, #0e2412 0%, #10140e 100%);
+}
+
+.theme-boss_water .cutin-band {
+  border-color: #36ccf0;
+  background: linear-gradient(90deg, #0a2233 0%, #0d151c 100%);
+}
+
+.theme-boss_earth .cutin-band {
+  border-color: #f0c038;
+  background: linear-gradient(90deg, #2b1f09 0%, #14110b 100%);
+}
+
+.theme-boss_fire .cutin-band {
+  border-color: #ff6a18;
+  background: linear-gradient(90deg, #381006 0%, #160d0a 100%);
+}
+
+.theme-boss_belial .cutin-band {
+  border-color: #ff4422;
+  background: linear-gradient(90deg, #360b0b 0%, #140c0a 100%);
+}
+
+/* Infinite 5s Cooldown Potion Overlay */
+.potion-slot.on-cd {
+  border-color: #594a3a;
+}
+
+.potion-slot.on-cd .potion-flask {
+  filter: grayscale(0.45) brightness(0.72);
+}
+
+.potion-cd-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  overflow: hidden;
+  border-radius: 3px;
+}
+
+.potion-cd-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(8, 6, 5, 0.78);
+}
+
+.potion-cd-text {
+  position: relative;
+  z-index: 1;
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 800;
+  color: #ffd580;
+  text-shadow: 0 1px 3px #000;
+}
+
+/* Inventory Auto-Equip & Batch/Auto-Salvage Filter Bar */
+.loot-filter-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 5px;
+  padding: 4px 6px;
+  background: rgba(12, 9, 7, 0.85);
+  border: 1px solid rgba(168, 126, 59, 0.32);
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted-sand);
+  cursor: pointer;
+  padding: 1px 4px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.filter-chip input[type='checkbox'] {
+  width: 11px;
+  height: 11px;
+  margin: 0;
+  accent-color: #e3be78;
+  cursor: pointer;
+}
+
+.filter-chip.on {
+  color: var(--ivory);
+  background: rgba(48, 36, 22, 0.7);
+  border-color: rgba(227, 190, 120, 0.4);
+}
+
+.filter-chip.rarity-chip-normal.on {
+  color: #d8d0c2;
+  border-color: rgba(180, 172, 158, 0.48);
+}
+
+.filter-chip.rarity-chip-magic.on {
+  color: var(--cobalt-hi);
+  border-color: rgba(82, 153, 255, 0.45);
+}
+
+.filter-chip.rarity-chip-magic input[type='checkbox'] {
+  accent-color: #5299ff;
+}
+
+.filter-chip.rarity-chip-rare.on {
+  color: var(--rare-gold);
+  border-color: rgba(245, 212, 66, 0.48);
+}
+
+.filter-chip.rarity-chip-rare input[type='checkbox'] {
+  accent-color: #f5d442;
+}
+
+.filter-sep {
+  color: #594a3a;
+  font-size: 10px;
+  line-height: 1;
+}
+
+/* Mobile Portal Button Highlight */
+.m-btn-pickup.is-portal {
+  border-color: #38d2eb;
+  color: #c4f8ff;
+  background: radial-gradient(circle at 35% 30%, #165e73 0%, #0a2530 80%);
+  box-shadow: 0 0 15px rgba(56, 210, 235, 0.55), 0 6px 14px rgba(0, 0, 0, 0.8);
+}
+
+/* Stage 22 Victory Overlay */
+.victory-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(10, 7, 4, 0.78);
+  z-index: 60;
+}
+
+.victory-card {
+  max-width: 480px;
+  width: 100%;
+  padding: 28px 32px;
+  text-align: center;
+  background: linear-gradient(180deg, #2b2112 0%, #120d08 100%);
+  border: 2px solid var(--rare-gold);
+  border-radius: 5px;
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.92), 0 0 36px rgba(245, 212, 66, 0.24), inset 0 1px 0 rgba(255, 240, 190, 0.35);
+}
+
+.victory-kicker {
+  display: inline-block;
+  margin-bottom: 6px;
+  font-family: var(--font-display);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  color: var(--brass-hi);
+}
+
+.victory-title {
+  margin: 0 0 10px;
+  font-family: var(--font-serif-kr);
+  font-size: 27px;
+  font-weight: 900;
+  color: var(--rare-gold);
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.9);
+}
+
+.victory-sub {
+  margin: 0 0 20px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ivory);
+}
+
+.victory-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+/* Responsive adjustments for new overhaul components */
+@media (max-width: 920px) {
+  .is-boss-cutin .cutin-band {
+    height: 94px;
+  }
+
+  .potion-cd-text {
+    font-size: 10px;
+  }
+}
+
+@media (max-width: 600px) {
+  .stage-badge {
+    font-size: 9px;
+    padding: 0 4px;
+  }
+
+  .portal-ready-tag {
+    font-size: 9px;
+    padding: 0 4px;
+  }
+
+  .target-boss-portrait {
+    width: 34px;
+    height: 34px;
+  }
+
+  .target-bar.has-portrait {
+    gap: 7px;
+    padding: 4px 8px 5px 5px;
+  }
+
+  .potion-cd-text {
+    font-size: 10px;
+  }
+
+  .victory-card {
+    padding: 22px 18px;
+  }
+
+  .victory-title {
+    font-size: 22px;
+  }
+}
+
+@media (max-height: 520px) {
+  .target-boss-portrait {
+    width: 34px;
+    height: 34px;
+  }
+
+  .is-boss-cutin .cutin-band {
+    height: 76px;
+  }
+
+  .potion-cd-text {
+    font-size: 10px;
+  }
+
+  .loot-filter-bar {
+    padding: 2px 5px;
+    gap: 3px 4px;
+  }
+
+  .filter-chip {
+    font-size: 9px;
+    padding: 0 3px;
+    gap: 2px;
+  }
+
+  .filter-chip input[type='checkbox'] {
+    width: 10px;
+    height: 10px;
+  }
+
+  .bag-slot {
+    height: 24px;
+  }
+}

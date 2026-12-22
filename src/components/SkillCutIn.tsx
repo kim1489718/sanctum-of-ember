@@ -1,4 +1,3 @@
-import { CHARACTERS } from '../game/characters';
 import type { CutInState } from '../types/game';
 
 interface SkillCutInProps {
@@ -7,24 +6,24 @@ interface SkillCutInProps {
 
 export function SkillCutIn({ cutIn }: SkillCutInProps) {
   if (!cutIn || !cutIn.active) return null;
-  const cfg = CHARACTERS[cutIn.characterId];
+  const isBoss = cutIn.kind === 'boss';
 
   return (
     <div
       key={cutIn.key}
-      className={`skill-cutin-overlay theme-${cutIn.characterId}`}
+      className={`skill-cutin-overlay theme-${cutIn.themeKey} ${isBoss ? 'is-boss-cutin' : ''}`}
       aria-hidden="true"
     >
       <div className="cutin-band">
         <div className="cutin-speedlines" />
         <img
-          src={cfg.cutinUrl}
+          src={cutIn.imageUrl}
           alt=""
           className="cutin-image"
           draggable={false}
         />
         <div className="cutin-caption">
-          <span className="cutin-en">{cfg.enName} // {cfg.title}</span>
+          <span className="cutin-en">{cutIn.subtitle}</span>
           <strong className="cutin-skill">{cutIn.skillName}</strong>
         </div>
       </div>

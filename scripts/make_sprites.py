@@ -16,6 +16,10 @@ SPRITES = [
     ("boss_belial", f"{RAW_DIR}/sprite_boss_belial_raw_1797899960801.jpg", 440),
     ("scarlet", f"{RAW_DIR}/sprite_scarlet_raw_1797918089641.jpg", 340),
     ("sylvia", f"{RAW_DIR}/sprite_sylvia_raw_1797918085997.jpg", 340),
+    ("boss_wood", f"{RAW_DIR}/sprite_boss_wood_raw_1797936275175.jpg", 420),
+    ("boss_water", f"{RAW_DIR}/sprite_boss_water_raw_1797936272954.jpg", 420),
+    ("boss_earth", f"{RAW_DIR}/sprite_boss_earth_raw_1797936278584.jpg", 420),
+    ("boss_fire", f"{RAW_DIR}/sprite_boss_fire_raw_1797936337117.jpg", 420),
 ]
 
 WORK_SIZE = 640

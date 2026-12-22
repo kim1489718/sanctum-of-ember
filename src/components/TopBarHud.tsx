@@ -29,11 +29,15 @@ export function TopBarHud({
       <div className="top-left-brand">
         <h1 className="game-title">창염의 성당</h1>
         <div className="zone-meta">
+          <span id="hud-stage-badge" className={`stage-badge theme-${hud.stageTheme}`}>
+            {hud.stage} / {hud.maxStages}층
+          </span>
           <span className="zone-name">{hud.zoneName}</span>
           <span className="zone-sep">·</span>
           <span>토벌 {hud.kills}</span>
           <span className="zone-sep">·</span>
           <span>적 {hud.monstersAlive}</span>
+          {hud.portalOpen && <span className="portal-ready-tag">포탈 개방</span>}
         </div>
       </div>
 
@@ -41,18 +45,30 @@ export function TopBarHud({
         {target ? (
           <div
             id="monster-target-bar"
-            className={`target-bar ${target.isBoss ? 'is-boss' : target.isElite ? 'is-elite' : ''}`}
+            className={`target-bar ${target.isBoss ? `is-boss elem-${target.bossElement ?? 'abyss'}` : target.isElite ? 'is-elite' : ''} ${
+              target.portraitUrl ? 'has-portrait' : ''
+            }`}
           >
-            <div className="target-bar-header">
-              <span className="target-level">LV.{target.level}</span>
-              <span className="target-name">{target.name}</span>
-              {target.title && <span className="target-title">— {target.title}</span>}
-            </div>
-            <div className="target-hp-track">
-              <div className="target-hp-fill" style={{ width: `${targetPct}%` }} />
-              <span className="target-hp-text">
-                {target.hp} / {target.maxHp}
-              </span>
+            {target.portraitUrl && (
+              <img
+                src={target.portraitUrl}
+                alt={target.name}
+                className="target-boss-portrait"
+                draggable={false}
+              />
+            )}
+            <div className="target-bar-body">
+              <div className="target-bar-header">
+                <span className="target-level">LV.{target.level}</span>
+                <span className="target-name">{target.name}</span>
+                {target.title && <span className="target-title">— {target.title}</span>}
+              </div>
+              <div className="target-hp-track">
+                <div className="target-hp-fill" style={{ width: `${targetPct}%` }} />
+                <span className="target-hp-text">
+                  {target.hp} / {target.maxHp}
+                </span>
+              </div>
             </div>
           </div>
         ) : (

@@ -1,12 +1,14 @@
 import type {
   Afterimage,
   AoeVfx,
+  BossHazardZone,
   CharacterId,
   ClickRipple,
   ComputedStats,
   CutInState,
   DungeonMap,
   DungeonShrine,
+  ElementTheme,
   EquipItem,
   EquipSlot,
   FloatingText,
@@ -18,10 +20,18 @@ import type {
   Particle,
   Projectile,
   SlashVfx,
+  StagePortal,
   ToastNotice,
 } from '../types/game';
 import { CHARACTERS, CHARACTER_ORDER } from './characters';
-import { generateDungeon, getZoneName, spawnWaveNearPlayer } from './dungeon';
+import {
+  generateStageDungeon,
+  getZoneName,
+  MAX_STAGES,
+  shuffleElements,
+  spawnWaveNearPlayer,
+  THEME_META,
+} from './dungeon';
 import { angleDiff, canStandAt, clamp, dist2D, moveWithSlide, screenToWorld, worldToScreen } from './iso';
 import {
   computePlayerStats,
@@ -35,6 +45,7 @@ import { computeHeroinePose, drawHeroineSprite, renderAfterimages } from './rend
 import { drawMonsterSprite } from './renderMonsters';
 import {
   renderAoeVfx,
+  renderBossHazards,
   renderFloatingTexts,
   renderGroundCracks,
   renderImpactFlashes,
@@ -43,10 +54,13 @@ import {
   renderSlashVfx,
 } from './renderVfx';
 import {
+  drawDungeonProp,
   drawShrineChest,
+  drawStagePortal,
   drawTorchBrazier,
   drawWallOrPillar,
   getIsoDepth,
+  getThemeAbyssBg,
   renderClickRipples,
   renderFloorLayer,
   renderFloorLightPools,
@@ -58,6 +72,7 @@ import { sound } from './sound';
 import { preloadSprites } from './sprites';
 
 const MAX_INVENTORY = 24;
+const POTION_MAX_CD = 5.0;
 
 export class GameEngine {
   private canvas: HTMLCanvasElement;
@@ -76,13 +91,19 @@ export class GameEngine {
   private virtualW = 1280;
   private virtualH = 720;
 
-  // World & entities
+  // World & stage progression
   private map!: DungeonMap;
+  private stage = 1;
+  private elementOrder: ElementTheme[] = ['wood', 'water', 'earth', 'fire'];
+  private stageCleared = false;
+  private gameCleared = false;
+  private portal: StagePortal | null = null;
   private monsters: Monster[] = [];
   private drops: GroundDrop[] = [];
   private projectiles: Projectile[] = [];
   private slashes: SlashVfx[] = [];
   private aoes: AoeVfx[] = [];
+  private bossHazards: BossHazardZone[] = [];
   private particles: Particle[] = [];
   private floatingTexts: FloatingText[] = [];
   private ripples: ClickRipple[] = [];
@@ -95,20 +116,32 @@ export class GameEngine {
   private level = 1;
   private xp = 0;
   private xpToNext = 120;
-  private playerWx = 7.6;
-  private playerWy = 7.6;
+  private playerWx = 9.5;
+  private playerWy = 9.5;
   private playerFacing = Math.PI * 0.25;
   private playerKnockVx = 0;
   private playerKnockVy = 0;
+  private playerSlowTimer = 0;
+  private playerRootTimer = 0;
+  private playerPoisonTimer = 0;
+  private playerPoisonTick = 0;
   private hp = 280;
   private mp = 150;
   private gold = 60;
   private kills = 0;
-  private hpPotions = 5;
-  private mpPotions = 5;
+  private hpPotionCd = 0;
+  private mpPotionCd = 0;
   private equipped: Partial<Record<EquipSlot, EquipItem>> = {};
   private inventory: EquipItem[] = [];
   private unseenLootCount = 0;
+  private autoEquipEnabled = true;
+  private autoSalvageEnabled = true;
+  private salvageRarities: Record<'normal' | 'magic' | 'rare', boolean> = {
+    normal: true,
+    magic: true,
+    rare: false,
+  };
+  private bagFullToastCd = 0;
   private stats!: ComputedStats;
 
   // Motion & combat timers
@@ -144,7 +177,6 @@ export class GameEngine {
   private shakeAngle = 0;
   private playerDead = false;
   private bossDefeated = false;
-  private autoWaveTimer = 0;
 
   // Camera
   private camWx = 7.6;
@@ -189,14 +221,65 @@ export class GameEngine {
     this.emitHud();
   }
 
-  private initNewRun(): void {
-    const generated = generateDungeon();
+  private initNewRun(ignoreDevParams = false): void {
+    this.elementOrder = shuffleElements();
+    let startStage = 1;
+    let bossTeleport = false;
+    if (import.meta.env.DEV && !ignoreDevParams && typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const elems = params.get('elements')?.split(',') as ElementTheme[] | undefined;
+      const valid: ElementTheme[] = ['wood', 'water', 'earth', 'fire'];
+      if (elems && elems.length === 4 && valid.every((v) => elems.includes(v))) {
+        this.elementOrder = elems;
+      }
+      const st = Number(params.get('stage'));
+      if (Number.isFinite(st) && st >= 1 && st <= MAX_STAGES) {
+        startStage = Math.floor(st);
+      }
+      bossTeleport = params.get('boss') === '1';
+    }
+    this.level = 1;
+    this.xp = 0;
+    this.xpToNext = 120;
+    this.gold = 60;
+    this.kills = 0;
+    this.hpPotionCd = 0;
+    this.mpPotionCd = 0;
+    this.playerSlowTimer = 0;
+    this.playerRootTimer = 0;
+    this.playerPoisonTimer = 0;
+    this.playerPoisonTick = 0;
+    this.equipped = createStarterEquipment(this.characterId);
+    this.inventory = [];
+    this.unseenLootCount = 0;
+    this.playerDead = false;
+    this.bossDefeated = false;
+    this.gameCleared = false;
+    this.recomputeStats(true);
+    this.loadStage(startStage, true);
+    if (import.meta.env.DEV && bossTeleport) {
+      this.playerWx = 40.0;
+      this.playerWy = 40.0;
+      this.camWx = 40.0;
+      this.camWy = 40.0;
+      this.revealFog(40.0, 40.0, 10.0);
+    }
+  }
+
+  public loadStage(stageNum: number, isInitial = false): void {
+    const clampedStage = Math.max(1, Math.min(MAX_STAGES, Math.floor(stageNum)));
+    this.stage = clampedStage;
+    this.stageCleared = false;
+    this.portal = null;
+
+    const generated = generateStageDungeon(this.stage, this.elementOrder);
     this.map = generated.map;
     this.monsters = generated.monsters;
     this.drops = [];
     this.projectiles = [];
     this.slashes = [];
     this.aoes = [];
+    this.bossHazards = [];
     this.particles = [];
     this.floatingTexts = [];
     this.ripples = [];
@@ -205,20 +288,11 @@ export class GameEngine {
     this.impactFlashes = [];
     this.playerKnockVx = 0;
     this.playerKnockVy = 0;
+    this.playerSlowTimer = 0;
+    this.playerRootTimer = 0;
+    this.playerPoisonTimer = 0;
     this.hitStopTimer = 0;
     this.hitStopCooldown = 0;
-
-    this.level = 1;
-    this.xp = 0;
-    this.xpToNext = 120;
-    this.gold = 60;
-    this.kills = 0;
-    this.hpPotions = 5;
-    this.mpPotions = 5;
-    this.equipped = createStarterEquipment(this.characterId);
-    this.inventory = [];
-    this.unseenLootCount = 0;
-    this.recomputeStats(true);
 
     this.playerWx = this.map.playerSpawn.wx;
     this.playerWy = this.map.playerSpawn.wy;
@@ -240,11 +314,31 @@ export class GameEngine {
     this.skill1Cd = 0;
     this.skill2Cd = 0;
     this.dashCd = 0;
-    this.playerDead = false;
-    this.bossDefeated = false;
     this.cutIn = null;
-    this.revealFog(this.playerWx, this.playerWy, 8);
-    this.pushToast('지하 대성당에 입장했습니다. 스켈레톤을 처치하고 장비를 파밍하세요!', '#e3be78');
+    this.cutInTimer = 0;
+
+    if (!isInitial && !this.playerDead) {
+      this.hp = Math.min(this.stats.maxHp, this.hp + Math.round(this.stats.maxHp * 0.3));
+      this.mp = Math.min(this.stats.maxMp, this.mp + Math.round(this.stats.maxMp * 0.35));
+      sound.playLevelUp();
+    }
+
+    this.revealFog(this.playerWx, this.playerWy, 8.5);
+    const meta = THEME_META[this.map.theme];
+    const isBoss = this.monsters.some((m) => m.isBoss);
+    if (this.stage === 22) {
+      this.pushToast('최종 22층 — 타락한 심문관 벨리알이 내성소에서 기다립니다!', '#ff8a24');
+    } else if (this.stage === 21) {
+      this.pushToast('21층 정예 구간 — 모든 적을 소탕하고 최종장으로 향하세요!', '#f5d442');
+    } else if (isBoss) {
+      const boss = this.monsters.find((m) => m.isBoss);
+      this.pushToast(`${this.stage}층 보스전 — ${boss?.title ?? ''} ${boss?.name ?? ''} 등장!`, meta.accentHex);
+    } else if (isInitial || (this.stage - 1) % 5 === 0) {
+      this.pushToast(`${this.stage}층 [${meta.label}] — ${meta.hint}`, meta.accentHex);
+    } else {
+      this.pushToast(`${this.stage}층 입장 · 적 ${this.monsters.length}기를 토벌하면 포탈이 열립니다.`, meta.accentHex);
+    }
+    this.emitHud();
   }
 
   private recomputeStats(healToFull = false): void {
@@ -366,7 +460,7 @@ export class GameEngine {
 
   public restartGame(): void {
     sound.unlock();
-    this.initNewRun();
+    this.initNewRun(true);
     this.emitHud();
   }
 
@@ -438,35 +532,62 @@ export class GameEngine {
 
   public drinkHpPotion(): void {
     sound.unlock();
-    if (this.playerDead || this.hpPotions <= 0 || this.hp >= this.stats.maxHp) return;
-    this.hpPotions--;
+    if (this.playerDead || this.hpPotionCd > 0) return;
+    this.hpPotionCd = POTION_MAX_CD;
     const heal = Math.round(this.stats.maxHp * 0.48);
     this.hp = Math.min(this.stats.maxHp, this.hp + heal);
     sound.playPotion();
     this.addFloatingText(this.playerWx, this.playerWy, 72, `+${heal} HP`, '#ff6666', 16);
-    this.spawnParticles(this.playerWx, this.playerWy, 24, 10, '#e32b32', 'ember', 0.8);
+    this.spawnParticles(this.playerWx, this.playerWy, 24, 12, '#e32b32', 'ember', 0.85);
     this.emitHud();
   }
 
   public drinkMpPotion(): void {
     sound.unlock();
-    if (this.playerDead || this.mpPotions <= 0 || this.mp >= this.stats.maxMp) return;
-    this.mpPotions--;
+    if (this.playerDead || this.mpPotionCd > 0) return;
+    this.mpPotionCd = POTION_MAX_CD;
     const gain = Math.round(this.stats.maxMp * 0.55);
     this.mp = Math.min(this.stats.maxMp, this.mp + gain);
     sound.playPotion();
     this.addFloatingText(this.playerWx, this.playerWy, 72, `+${gain} MP`, '#5ca2ff', 16);
-    this.spawnParticles(this.playerWx, this.playerWy, 24, 10, '#2a7dff', 'ember', 0.8);
+    this.spawnParticles(this.playerWx, this.playerWy, 24, 12, '#2a7dff', 'ember', 0.85);
+    this.emitHud();
+  }
+
+  public toggleAutoEquip(): void {
+    sound.unlock();
+    this.autoEquipEnabled = !this.autoEquipEnabled;
+    this.pushToast(
+      `더 강한 장비 자동 장착: ${this.autoEquipEnabled ? 'ON' : 'OFF'}`,
+      this.autoEquipEnabled ? '#b6e61e' : '#b4a790'
+    );
+    this.emitHud();
+  }
+
+  public toggleAutoSalvage(): void {
+    sound.unlock();
+    this.autoSalvageEnabled = !this.autoSalvageEnabled;
+    this.pushToast(
+      `하위 등급 자동 분해: ${this.autoSalvageEnabled ? 'ON' : 'OFF'}`,
+      this.autoSalvageEnabled ? '#f5d442' : '#b4a790'
+    );
+    this.emitHud();
+  }
+
+  public toggleSalvageRarity(rarity: 'normal' | 'magic' | 'rare'): void {
+    sound.unlock();
+    this.salvageRarities[rarity] = !this.salvageRarities[rarity];
     this.emitHud();
   }
 
   public summonWave(): void {
     sound.unlock();
     if (this.playerDead) return;
-    const spawned = spawnWaveNearPlayer(this.map, this.playerWx, this.playerWy, this.level, this.monsters);
+    const stageLevel = Math.max(1, Math.round(1 + (this.stage - 1) * 0.65));
+    const spawned = spawnWaveNearPlayer(this.map, this.playerWx, this.playerWy, Math.max(this.level, stageLevel), this.monsters);
     this.monsters.push(...spawned);
     for (const m of spawned) {
-      this.spawnParticles(m.wx, m.wy, 20, 12, '#ff6414', 'ember', 1.1);
+      this.spawnParticles(m.wx, m.wy, 20, 12, THEME_META[this.map.theme].accentHex, 'ember', 1.1);
     }
     sound.playAoeCast();
     this.pushToast(`심연의 무리 ${spawned.length}마리가 소환되었습니다!`, '#ff8a24');
@@ -539,19 +660,26 @@ export class GameEngine {
     this.emitHud();
   }
 
-  public salvageNormals(): void {
+  public batchSalvage(): void {
     sound.unlock();
-    const normals = this.inventory.filter((i) => i.rarity === 'normal');
-    if (normals.length === 0) {
-      this.pushToast('분해할 일반 등급 장비가 없습니다.', '#d4c8b2');
+    const targets = this.inventory.filter(
+      (i) => i.rarity !== 'unique' && this.salvageRarities[i.rarity]
+    );
+    if (targets.length === 0) {
+      this.pushToast('선택한 등급 필터에 해당하는 분해 대상 장비가 없습니다.', '#d4c8b2');
       return;
     }
-    const totalGold = normals.reduce((sum, i) => sum + i.sellValue, 0);
-    this.inventory = this.inventory.filter((i) => i.rarity !== 'normal');
+    const targetIds = new Set(targets.map((t) => t.id));
+    const totalGold = targets.reduce((sum, i) => sum + i.sellValue, 0);
+    this.inventory = this.inventory.filter((i) => !targetIds.has(i.id));
     this.gold += totalGold;
     sound.playGold();
-    this.pushToast(`일반 장비 ${normals.length}개 분해 완료 (+${totalGold} 골드)`, '#f5d442');
+    this.pushToast(`일괄 분해 완료: 장비 ${targets.length}개 → +${totalGold} 골드`, '#f5d442');
     this.emitHud();
+  }
+
+  public salvageNormals(): void {
+    this.batchSalvage();
   }
 
   // === INPUT HANDLING ===
@@ -582,6 +710,20 @@ export class GameEngine {
     if (this.isShiftDown) {
       const world = screenToWorld(sx, sy, this.camWx, this.camWy, this.virtualW, this.virtualH);
       this.castBasicAttack(world.wx, world.wy);
+      return;
+    }
+
+    // 0. Open stage portal click priority
+    if (this.portal && this.hitTestPortal(sx, sy)) {
+      this.attackTargetId = null;
+      this.pickupTargetId = null;
+      this.shrineTargetId = null;
+      if (dist2D(this.playerWx, this.playerWy, this.portal.wx, this.portal.wy) <= 2.8) {
+        this.loadStage(this.portal.targetStage);
+      } else {
+        this.moveTarget = { wx: this.portal.wx, wy: this.portal.wy };
+        this.ripples.push({ wx: this.portal.wx, wy: this.portal.wy, age: 0, maxAge: 0.5, color: '#38d2f5' });
+      }
       return;
     }
 
@@ -767,6 +909,17 @@ export class GameEngine {
     } else if (k === ' ') {
       e.preventDefault();
       this.triggerDash();
+    } else if (k === 'f') {
+      e.preventDefault();
+      this.pickupNearestLoot();
+    } else if (import.meta.env.DEV && e.code === 'BracketRight') {
+      e.preventDefault();
+      for (const m of [...this.monsters]) {
+        if (!m.dead) {
+          m.hp = 0;
+          this.killMonster(m);
+        }
+      }
     }
   };
 
@@ -832,6 +985,12 @@ export class GameEngine {
       }
     }
     return null;
+  }
+
+  private hitTestPortal(sx: number, sy: number): boolean {
+    if (!this.portal) return false;
+    const p = worldToScreen(this.portal.wx, this.portal.wy, this.camWx, this.camWy, this.virtualW, this.virtualH, 42);
+    return Math.hypot(sx - p.x, sy - p.y) <= (this.worldZoom < 0.9 ? 62 : 52);
   }
 
   private hitTestShrine(sx: number, sy: number): DungeonShrine | null {
@@ -956,6 +1115,18 @@ export class GameEngine {
   public pickupNearestLoot(): void {
     sound.unlock();
     if (this.playerDead) return;
+    if (this.portal) {
+      const dp = dist2D(this.playerWx, this.playerWy, this.portal.wx, this.portal.wy);
+      if (dp <= 3.6) {
+        this.loadStage(this.portal.targetStage);
+        return;
+      }
+      if (this.drops.length === 0) {
+        this.moveTarget = { wx: this.portal.wx, wy: this.portal.wy };
+        this.pushToast(`${this.portal.label}(으)로 이동합니다.`, '#38d2f5');
+        return;
+      }
+    }
     let bestShrine: DungeonShrine | null = null;
     let bestShrineDist = 2.6;
     for (const sh of this.map.shrines) {
@@ -981,6 +1152,11 @@ export class GameEngine {
       }
     }
     if (!bestDrop) {
+      if (this.portal) {
+        this.moveTarget = { wx: this.portal.wx, wy: this.portal.wy };
+        this.pushToast(`${this.portal.label}(으)로 이동합니다.`, '#38d2f5');
+        return;
+      }
       this.pushToast('주변에 획득할 전리품이 없습니다.', '#b4a790');
       return;
     }
@@ -999,6 +1175,7 @@ export class GameEngine {
   public triggerDash(): void {
     sound.unlock();
     if (this.playerDead || this.dashCd > 0) return;
+    this.playerRootTimer = 0; // Dash breaks vine snare!
     let dx = 0;
     let dy = 0;
     if (Math.hypot(this.joyX, this.joyY) > 0.1) {
@@ -1422,7 +1599,10 @@ export class GameEngine {
     this.attackSwing = 1.0;
 
     this.cutIn = {
-      characterId: this.characterId,
+      kind: 'skill',
+      themeKey: this.characterId,
+      imageUrl: cfg.cutinUrl,
+      subtitle: `${cfg.enName} // ${cfg.title}`,
       skillName: cfg.skills.skill2.name,
       active: true,
       key: this.cutInSeq++,
@@ -1454,6 +1634,12 @@ export class GameEngine {
   private damageMonster(m: Monster, dmg: number, isCrit: boolean, pushAngle?: number): void {
     m.hp -= dmg;
     m.hitFlash = 0.16;
+    m.provokedTimer = 4.5;
+
+    // Trigger boss cut-in if attacked from afar before proximity trigger
+    if (m.isBoss && !m.introShown && m.cutinUrl && m.hp > 0) {
+      this.triggerBossCutIn(m);
+    }
 
     // Smooth physical knockback impulse weighted by monster class
     if (pushAngle !== undefined) {
@@ -1491,6 +1677,58 @@ export class GameEngine {
     }
   }
 
+  private triggerBossCutIn(m: Monster): void {
+    m.introShown = true;
+    m.provokedTimer = Math.max(m.provokedTimer ?? 0, 6.0);
+    if (!m.cutinUrl) return;
+    this.cutIn = {
+      kind: 'boss',
+      themeKey: m.kind,
+      imageUrl: m.cutinUrl,
+      subtitle: `STAGE ${this.stage} BOSS // ${m.enName ?? ''}`,
+      skillName: `${m.title ? `${m.title} · ` : ''}${m.name}`,
+      active: true,
+      key: this.cutInSeq++,
+    };
+    this.cutInTimer = 1.65;
+    this.screenShake = Math.max(this.screenShake, 7.5);
+    this.pushToast(`⚠ 보스 조우: ${m.title ? `${m.title} ` : ''}${m.name}!`, THEME_META[m.bossElement ?? 'abyss'].accentHex);
+    sound.playAoeCast();
+    this.emitHud();
+  }
+
+  private spawnStagePortal(): void {
+    if (this.portal || this.stage >= MAX_STAGES) return;
+    let px = this.playerWx;
+    let py = this.playerWy;
+    let found = false;
+    for (let attempt = 0; attempt < 24 && !found; attempt++) {
+      const ang = (attempt / 12) * Math.PI * 2 + 0.35;
+      const dist = attempt < 12 ? 2.8 : 1.9;
+      const wx = this.playerWx + Math.cos(ang) * dist;
+      const wy = this.playerWy + Math.sin(ang) * dist;
+      if (canStandAt(this.map, wx, wy, 0.55)) {
+        px = wx;
+        py = wy;
+        found = true;
+      }
+    }
+    this.portal = {
+      wx: px,
+      wy: py,
+      targetStage: this.stage + 1,
+      age: 0,
+      label: `${this.stage + 1}층 이동 포탈`,
+    };
+    this.spawnParticles(px, py, 24, 24, '#38d2f5', 'glow_spark', 1.35);
+    this.spawnParticles(px, py, 20, 14, '#f5d442', 'ember', 1.1);
+    sound.playLevelUp();
+    this.pushToast(
+      `★ ${this.stage}층 토벌 완료! ${this.stage + 1}층으로 향하는 차원 포탈이 열렸습니다!`,
+      '#38d2f5'
+    );
+  }
+
   private killMonster(m: Monster): void {
     m.dead = true;
     m.deathTimer = 0;
@@ -1506,17 +1744,15 @@ export class GameEngine {
       vy: 0,
       vz: 0,
       size: m.isBoss ? 58 : 28,
-      color: m.isBoss ? '#ff8a24' : '#ff6414',
+      color: m.isBoss ? THEME_META[m.bossElement ?? 'abyss'].accentHex : '#ff6414',
       age: 0,
       maxAge: 0.42,
       gravity: 0,
       kind: 'shockring',
     });
 
-    // Award XP
     this.gainXp(m.xpValue);
 
-    // Drop Diablo 2 loot
     const dropped = rollMonsterDrops(m, this.level);
     let bestRarity: 'normal' | 'magic' | 'rare' | 'unique' | null = null;
     for (const d of dropped) {
@@ -1536,12 +1772,26 @@ export class GameEngine {
     }
 
     if (m.isBoss) {
-      this.bossDefeated = true;
+      this.bossHazards = [];
       this.screenShake = 14;
-      this.pushToast('★ 타락한 심문관 벨리알을 토벌했습니다! 전리품을 획득하세요!', '#ff8a24');
+      this.pushToast(`★ ${m.name} 토벌 성공!`, '#ff8a24');
     }
 
     if (this.attackTargetId === m.id) this.attackTargetId = null;
+
+    // Check stage clear (all enemies dead)
+    const remaining = this.monsters.some((mon) => !mon.dead);
+    if (!remaining && !this.stageCleared) {
+      this.stageCleared = true;
+      if (this.stage >= MAX_STAGES) {
+        this.bossDefeated = true;
+        this.gameCleared = true;
+        this.pushToast('★ 최종 22층 클리어! 타락한 심문관 벨리알을 완전히 토벌했습니다!', '#f5d442');
+      } else {
+        this.spawnStagePortal();
+      }
+      this.emitHud();
+    }
   }
 
   private gainXp(amount: number): void {
@@ -1570,6 +1820,12 @@ export class GameEngine {
     this.moveTarget = null;
   }
 
+  private shouldAutoSalvage(item: EquipItem, curPower: number): boolean {
+    if (!this.autoSalvageEnabled) return false;
+    if (item.rarity === 'unique') return false;
+    return this.salvageRarities[item.rarity] && item.powerScore <= curPower;
+  }
+
   private pickupDrop(drop: GroundDrop): void {
     const idx = this.drops.findIndex((d) => d.id === drop.id);
     if (idx === -1) return;
@@ -1580,31 +1836,58 @@ export class GameEngine {
       this.drops.splice(idx, 1);
       sound.playGold();
       this.addFloatingText(this.playerWx, this.playerWy, 66, `+${amt} G`, '#f5d442', 15);
-    } else if (drop.kind === 'potion_hp') {
-      this.hpPotions++;
-      this.drops.splice(idx, 1);
-      sound.playPotion();
-      this.addFloatingText(this.playerWx, this.playerWy, 66, '생명력 물약 +1', '#ff6b6b', 14);
-    } else if (drop.kind === 'potion_mp') {
-      this.mpPotions++;
-      this.drops.splice(idx, 1);
-      sound.playPotion();
-      this.addFloatingText(this.playerWx, this.playerWy, 66, '마나 물약 +1', '#6ba8ff', 14);
     } else if (drop.kind === 'item' && drop.item) {
-      if (this.inventory.length >= MAX_INVENTORY) {
-        this.pushToast('인벤토리가 가득 찼습니다! [I]에서 장비를 분해하세요.', '#ff5959');
-        this.pickupTargetId = null;
-        return;
+      const item = drop.item;
+      const cur = this.equipped[item.slot];
+      const curPower = cur?.powerScore ?? 0;
+
+      // 1) Auto-equip stronger gear immediately
+      if (this.autoEquipEnabled && item.powerScore > curPower) {
+        this.drops.splice(idx, 1);
+        this.equipped[item.slot] = { ...item, isNew: false };
+        if (cur) {
+          if (this.autoSalvageEnabled && cur.rarity !== 'unique' && this.salvageRarities[cur.rarity]) {
+            this.gold += cur.sellValue;
+          } else if (this.inventory.length < MAX_INVENTORY) {
+            this.inventory.push({ ...cur, isNew: false });
+          } else {
+            this.gold += cur.sellValue;
+          }
+        }
+        this.recomputeStats(false);
+        sound.playEquip();
+        const delta = item.powerScore - curPower;
+        this.addFloatingText(this.playerWx, this.playerWy, 78, `▲ 자동 장착! ${item.name}`, '#b6e61e', 14, true);
+        this.pushToast(
+          `더 강한 장비 자동 장착! [${RARITY_LABEL[item.rarity]}] ${item.name} (+${delta})`,
+          '#b6e61e'
+        );
+      } else if (this.shouldAutoSalvage(item, curPower)) {
+        // 2) Auto-salvage weaker items matching selected rarity filter
+        this.drops.splice(idx, 1);
+        this.gold += item.sellValue;
+        sound.playGold();
+        this.addFloatingText(this.playerWx, this.playerWy, 68, `자동 분해 +${item.sellValue}G`, '#d8ccb8', 13);
+      } else {
+        // 3) Store in backpack
+        if (this.inventory.length >= MAX_INVENTORY) {
+          if (this.bagFullToastCd <= 0) {
+            this.bagFullToastCd = 3.5;
+            this.pushToast('가방이 가득 찼습니다! [I]에서 일괄 분해를 실행하세요.', '#ff5959');
+          }
+          this.pickupTargetId = null;
+          return;
+        }
+        this.inventory.push(item);
+        if (!this.inventoryOpen) this.unseenLootCount++;
+        this.drops.splice(idx, 1);
+        sound.playEquip();
+        this.addFloatingText(this.playerWx, this.playerWy, 72, item.name, RARITY_COLOR[item.rarity], 14);
+        this.pushToast(
+          `획득: [${RARITY_LABEL[item.rarity]}] ${item.name}`,
+          RARITY_COLOR[item.rarity]
+        );
       }
-      this.inventory.push(drop.item);
-      if (!this.inventoryOpen) this.unseenLootCount++;
-      this.drops.splice(idx, 1);
-      sound.playEquip();
-      this.addFloatingText(this.playerWx, this.playerWy, 72, drop.item.name, RARITY_COLOR[drop.item.rarity], 14);
-      this.pushToast(
-        `획득: [${RARITY_LABEL[drop.item.rarity]}] ${drop.item.name} ([I] 인벤토리에서 장착)`,
-        RARITY_COLOR[drop.item.rarity]
-      );
     }
     this.pickupTargetId = null;
     this.emitHud();
@@ -1619,11 +1902,16 @@ export class GameEngine {
     this.skill1Cd = Math.max(0, this.skill1Cd - dt);
     this.skill2Cd = Math.max(0, this.skill2Cd - dt);
     this.dashCd = Math.max(0, this.dashCd - dt);
+    this.hpPotionCd = Math.max(0, this.hpPotionCd - dt);
+    this.mpPotionCd = Math.max(0, this.mpPotionCd - dt);
+    this.bagFullToastCd = Math.max(0, this.bagFullToastCd - dt);
+    this.playerSlowTimer = Math.max(0, this.playerSlowTimer - dt);
+    this.playerRootTimer = Math.max(0, this.playerRootTimer - dt);
     this.hitStopCooldown = Math.max(0, this.hitStopCooldown - dt);
     this.lowManaFlash = Math.max(0, this.lowManaFlash - dt);
     this.screenShake = Math.max(0, this.screenShake - dt * 30);
 
-    // Hit-stop freeze (~0.04-0.05s): freeze actor motion/physics while impact flashes & shake vibrate crisply
+    // Hit-stop freeze (~0.04-0.05s)
     if (this.hitStopTimer > 0) {
       this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
       for (const fl of this.impactFlashes) fl.age += dt;
@@ -1643,10 +1931,20 @@ export class GameEngine {
       }
     }
 
-    // Passive MP & gentle HP regeneration
+    // Passive MP & gentle HP regeneration + poison DoT tick
     if (!this.playerDead) {
       this.mp = Math.min(this.stats.maxMp, this.mp + 5.2 * dt);
       this.hp = Math.min(this.stats.maxHp, this.hp + 1.8 * dt);
+      if (this.playerPoisonTimer > 0) {
+        this.playerPoisonTimer -= dt;
+        this.playerPoisonTick -= dt;
+        if (this.playerPoisonTick <= 0) {
+          this.playerPoisonTick = 0.65;
+          const pDmg = Math.max(5, Math.round(this.stats.maxHp * 0.032));
+          this.hp = Math.max(1, this.hp - pDmg);
+          this.addFloatingText(this.playerWx, this.playerWy, 76, `-${pDmg} 독`, '#7ce858', 13);
+        }
+      }
     }
 
     // Hold left click / touch updates ground move cursor smoothly (unless joystick is steering)
@@ -1665,48 +1963,98 @@ export class GameEngine {
 
     this.updatePlayerMovement(dt);
     this.updateMonsters(dt);
+    this.updateBossHazards(dt);
     this.updateAoes(dt);
     this.updateProjectiles(dt);
     this.updateDrops(dt);
     this.updateVfx(dt);
 
-    // Auto-reinforce endless dungeon loop if almost empty
-    const aliveCount = this.monsters.filter((m) => !m.dead).length;
-    if (aliveCount < 4 && !this.playerDead) {
-      this.autoWaveTimer += dt;
-      if (this.autoWaveTimer > 4.5) {
-        this.autoWaveTimer = 0;
-        const more = spawnWaveNearPlayer(this.map, this.playerWx, this.playerWy, this.level, this.monsters);
-        this.monsters.push(...more);
+    // Stage portal tick & walk-in auto-enter
+    if (this.portal) {
+      this.portal.age += dt;
+      if (
+        !this.playerDead &&
+        this.portal.age >= 0.85 &&
+        dist2D(this.playerWx, this.playerWy, this.portal.wx, this.portal.wy) <= 1.15
+      ) {
+        const nextStage = this.portal.targetStage;
+        this.loadStage(nextStage);
+        return;
       }
-    } else {
-      this.autoWaveTimer = 0;
     }
 
     // Smooth camera follow
     this.camWx += (this.playerWx - this.camWx) * Math.min(1, dt * 8.5);
     this.camWy += (this.playerWy - this.camWy) * Math.min(1, dt * 8.5);
 
-    this.revealFog(this.playerWx, this.playerWy, 8);
+    this.revealFog(this.playerWx, this.playerWy, 8.5);
 
-    // Ambient torch embers
+    // Biome-matched ambient elemental particles across camera viewport
     if (Math.random() < dt * 20) {
-      const t = this.map.torches[Math.floor(Math.random() * this.map.torches.length)];
-      if (dist2D(t.wx, t.wy, this.camWx, this.camWy) < 12) {
+      const th = this.map.theme;
+      if (th === 'wood') {
         this.particles.push({
-          wx: t.wx + (Math.random() - 0.5) * 0.25,
-          wy: t.wy + (Math.random() - 0.5) * 0.25,
-          z: 36,
-          vx: (Math.random() - 0.5) * 0.45,
-          vy: (Math.random() - 0.5) * 0.45,
-          vz: 48 + Math.random() * 34,
-          size: 2.4 + Math.random() * 2.0,
-          color: Math.random() > 0.35 ? '#ff9824' : '#ffe066',
+          wx: this.camWx + (Math.random() - 0.5) * 14,
+          wy: this.camWy + (Math.random() - 0.5) * 14,
+          z: 16 + Math.random() * 68,
+          vx: (Math.random() - 0.5) * 0.55,
+          vy: (Math.random() - 0.5) * 0.55,
+          vz: (Math.random() - 0.5) * 14,
+          size: 3.0 + Math.random() * 2.2,
+          color: Math.random() > 0.35 ? '#b6e61e' : '#58e868',
           age: 0,
-          maxAge: 0.9 + Math.random() * 0.7,
-          gravity: -18,
-          kind: 'ember',
+          maxAge: 1.8 + Math.random() * 1.4,
+          gravity: 0,
+          kind: 'firefly',
         });
+      } else if (th === 'water') {
+        this.particles.push({
+          wx: this.camWx + (Math.random() - 0.5) * 14,
+          wy: this.camWy + (Math.random() - 0.5) * 14,
+          z: 6 + Math.random() * 24,
+          vx: (Math.random() - 0.5) * 0.3,
+          vy: (Math.random() - 0.5) * 0.3,
+          vz: 30 + Math.random() * 26,
+          size: 3.0 + Math.random() * 3.5,
+          color: Math.random() > 0.4 ? '#6ee6ff' : '#a8f2ff',
+          age: 0,
+          maxAge: 1.5 + Math.random() * 1.0,
+          gravity: -12,
+          kind: 'bubble',
+        });
+      } else if (th === 'earth') {
+        this.particles.push({
+          wx: this.camWx + (Math.random() - 0.5) * 15,
+          wy: this.camWy + (Math.random() - 0.5) * 15,
+          z: 10 + Math.random() * 60,
+          vx: 0.75 + Math.random() * 0.65,
+          vy: -0.25 + (Math.random() - 0.5) * 0.4,
+          vz: 6 + Math.random() * 10,
+          size: 1.8 + Math.random() * 2.0,
+          color: Math.random() > 0.3 ? '#e3c072' : '#ffe066',
+          age: 0,
+          maxAge: 1.6 + Math.random() * 1.0,
+          gravity: 0,
+          kind: 'sand',
+        });
+      } else {
+        const t = this.map.torches[Math.floor(Math.random() * this.map.torches.length)];
+        if (t && dist2D(t.wx, t.wy, this.camWx, this.camWy) < 13) {
+          this.particles.push({
+            wx: t.wx + (Math.random() - 0.5) * 0.45,
+            wy: t.wy + (Math.random() - 0.5) * 0.45,
+            z: 36,
+            vx: (Math.random() - 0.5) * 0.55,
+            vy: (Math.random() - 0.5) * 0.55,
+            vz: 48 + Math.random() * 34,
+            size: 2.5 + Math.random() * 2.1,
+            color: th === 'fire' ? (Math.random() > 0.3 ? '#ff5a00' : '#ffd24c') : (Math.random() > 0.35 ? '#ff9824' : '#ffe066'),
+            age: 0,
+            maxAge: 0.9 + Math.random() * 0.7,
+            gravity: -18,
+            kind: 'ember',
+          });
+        }
       }
     }
 
@@ -1872,21 +2220,27 @@ export class GameEngine {
       }
     }
 
+    const moveMult = this.playerRootTimer > 0 ? 0 : this.playerSlowTimer > 0 ? 0.6 : 1.0;
+
     // Virtual joystick movement (maps screen x,y to exact 2:1 isometric world direction)
     const joyMag = Math.hypot(this.joyX, this.joyY);
     if (joyMag > 0.08) {
       const rawWx = this.joyX + this.joyY;
       const rawWy = this.joyY - this.joyX;
       const len = Math.hypot(rawWx, rawWy) || 1;
-      const moveSpd = this.stats.moveSpeed * Math.min(1, joyMag);
+      const moveSpd = this.stats.moveSpeed * Math.min(1, joyMag) * moveMult;
       const speed = moveSpd * dt;
       this.playerFacing = Math.atan2(rawWy, rawWx);
-      const res = moveWithSlide(this.map, this.playerWx, this.playerWy, (rawWx / len) * speed, (rawWy / len) * speed, 0.3);
-      this.playerWx = res.wx;
-      this.playerWy = res.wy;
-      stepWalk(moveSpd);
-      this.moveAnimTime += dt * Math.max(0.75, Math.min(1.15, joyMag));
-      tickDust();
+      if (speed > 0) {
+        const res = moveWithSlide(this.map, this.playerWx, this.playerWy, (rawWx / len) * speed, (rawWy / len) * speed, 0.3);
+        this.playerWx = res.wx;
+        this.playerWy = res.wy;
+        stepWalk(moveSpd);
+        this.moveAnimTime += dt * Math.max(0.75, Math.min(1.15, joyMag));
+        tickDust();
+      } else {
+        stopWalk();
+      }
       return;
     }
 
@@ -1898,14 +2252,19 @@ export class GameEngine {
         this.moveTarget = null;
         stopWalk();
       } else {
-        const step = Math.min(d, this.stats.moveSpeed * dt);
+        const moveSpd = this.stats.moveSpeed * moveMult;
+        const step = Math.min(d, moveSpd * dt);
         this.playerFacing = Math.atan2(dy, dx);
-        const res = moveWithSlide(this.map, this.playerWx, this.playerWy, (dx / d) * step, (dy / d) * step, 0.3);
-        this.playerWx = res.wx;
-        this.playerWy = res.wy;
-        stepWalk(this.stats.moveSpeed);
-        this.moveAnimTime += dt;
-        tickDust();
+        if (step > 0) {
+          const res = moveWithSlide(this.map, this.playerWx, this.playerWy, (dx / d) * step, (dy / d) * step, 0.3);
+          this.playerWx = res.wx;
+          this.playerWy = res.wy;
+          stepWalk(moveSpd);
+          this.moveAnimTime += dt;
+          tickDust();
+        } else {
+          stopWalk();
+        }
       }
     } else {
       stopWalk();
@@ -1923,6 +2282,13 @@ export class GameEngine {
       m.animTime += dt;
       m.hitFlash = Math.max(0, m.hitFlash - dt);
       m.attackTimer = Math.max(0, m.attackTimer - dt);
+      m.provokedTimer = Math.max(0, (m.provokedTimer ?? 0) - dt);
+      if (m.isBoss) {
+        m.skillCd1 = Math.max(0, (m.skillCd1 ?? 0) - dt);
+        m.skillCd2 = Math.max(0, (m.skillCd2 ?? 0) - dt);
+        m.skillCd3 = Math.max(0, (m.skillCd3 ?? 0) - dt);
+        m.dashHitCd = Math.max(0, (m.dashHitCd ?? 0) - dt);
+      }
       m.isMoving = false;
 
       // Integrate smooth decaying knockback velocity
@@ -1975,79 +2341,472 @@ export class GameEngine {
       if (this.playerDead) continue;
 
       const d = dist2D(m.wx, m.wy, this.playerWx, this.playerWy);
-      if (d <= m.aggroRange) {
-        const ang = Math.atan2(this.playerWy - m.wy, this.playerWx - m.wx);
-        m.facing = ang;
 
-        if (m.windupTimer > 0) {
-          m.windupTimer -= dt;
-          if (!m.hasStruckThisSwing && m.windupTimer <= 0.12) {
-            m.hasStruckThisSwing = true;
-            if (m.kind === 'skeleton_mage') {
-              const sp = 5.4;
+      // Boss appearance cut-in on proximity encounter
+      if (m.isBoss && !m.introShown && d <= 9.2) {
+        this.triggerBossCutIn(m);
+      }
+
+      // Active boss dash (Terra spin axe charge / Ignis explosive rush)
+      if (m.isBoss && (m.dashTimer ?? 0) > 0) {
+        m.dashTimer = Math.max(0, (m.dashTimer ?? 0) - dt);
+        const res = moveWithSlide(this.map, m.wx, m.wy, (m.dashVx ?? 0) * dt, (m.dashVy ?? 0) * dt, m.radius);
+        m.wx = res.wx;
+        m.wy = res.wy;
+        m.isMoving = true;
+        m.walkTime = (m.walkTime ?? 0) + dt * 11;
+        if (m.kind === 'boss_fire') {
+          this.spawnParticles(m.wx, m.wy, 16, 2, '#ff6a14', 'flame', 0.75);
+        } else {
+          this.spawnParticles(m.wx, m.wy, 16, 2, '#f5b822', 'glow_spark', 0.85);
+        }
+        if (d <= m.radius + 0.95 && (m.dashHitCd ?? 0) <= 0) {
+          m.dashHitCd = 0.5;
+          this.damagePlayer(Math.round(m.atk * 1.1), m.wx, m.wy);
+        }
+        // Detonate hellfire nova at the end of Ignis's explosive dash
+        if (m.kind === 'boss_fire' && (m.dashTimer ?? 0) <= 0) {
+          this.bossHazards.push({
+            id: `hz_${this.fxSeq++}`,
+            kind: 'hellfire_nova',
+            wx: m.wx,
+            wy: m.wy,
+            radius: 2.35,
+            age: 0,
+            telegraphDuration: 0.15,
+            activeDuration: 0.55,
+            tickTimer: 0,
+            damage: Math.round(m.atk * 1.15),
+          });
+          this.spawnGroundCrack(m.wx, m.wy, 1.9, '#ff5a14', '#ffe066', 2.4);
+          this.screenShake = Math.max(this.screenShake, 8.5);
+          sound.playAoeBlast();
+        }
+        continue;
+      }
+
+      const isEngaged = d <= m.aggroRange || (m.provokedTimer ?? 0) > 0;
+      if (!isEngaged) continue;
+
+      const ang = Math.atan2(this.playerWy - m.wy, this.playerWx - m.wx);
+      m.facing = ang;
+
+      // Elemental Boss & Belial special skill patterns
+      if (m.isBoss && m.windupTimer <= 0) {
+        if (m.kind === 'boss_wood') {
+          if ((m.skillCd1 ?? 0) <= 0) {
+            m.skillCd1 = 5.2;
+            // 덩굴 속박 장판 (2 vine snares around player)
+            for (let i = 0; i < 2; i++) {
+              const ox = i === 0 ? 0 : (Math.random() - 0.5) * 3.0;
+              const oy = i === 0 ? 0 : (Math.random() - 0.5) * 3.0;
+              this.bossHazards.push({
+                id: `hz_${this.fxSeq++}`,
+                kind: 'vine_snare',
+                wx: this.playerWx + ox,
+                wy: this.playerWy + oy,
+                radius: 1.85,
+                age: 0,
+                telegraphDuration: 0.8,
+                activeDuration: 2.6,
+                tickTimer: 0,
+                damage: Math.round(m.atk * 0.45),
+              });
+            }
+            sound.playAoeCast();
+            continue;
+          }
+          if ((m.skillCd2 ?? 0) <= 0) {
+            m.skillCd2 = 4.0;
+            // 독 포자 탄막 (7-way spore fan)
+            for (let i = -3; i <= 3; i++) {
+              const a = ang + i * 0.19;
+              const sp = 5.2;
               this.projectiles.push({
                 id: `pr_${this.fxSeq++}`,
                 fromPlayer: false,
+                kind: 'spore',
                 wx: m.wx,
                 wy: m.wy,
-                vx: Math.cos(ang) * sp,
-                vy: Math.sin(ang) * sp,
-                radius: 0.28,
-                damage: m.atk,
-                color: '#ff6414',
-                coreColor: '#ffe173',
+                vx: Math.cos(a) * sp,
+                vy: Math.sin(a) * sp,
+                radius: 0.34,
+                damage: Math.round(m.atk * 0.72),
+                color: '#38c848',
+                coreColor: '#b6e61e',
+                life: 0,
+                maxLife: 2.4,
+                applyPoison: 3.0,
+              });
+            }
+            sound.playAoeBlast();
+            continue;
+          }
+        } else if (m.kind === 'boss_water') {
+          if ((m.skillCd1 ?? 0) <= 0) {
+            m.skillCd1 = 3.8;
+            // 관통 얼음 화살 연사 (5-way piercing ice arrow volley)
+            for (let i = -2; i <= 2; i++) {
+              const a = ang + i * 0.17;
+              const sp = 8.4;
+              this.projectiles.push({
+                id: `pr_${this.fxSeq++}`,
+                fromPlayer: false,
+                kind: 'pierce_arrow',
+                wx: m.wx,
+                wy: m.wy,
+                vx: Math.cos(a) * sp,
+                vy: Math.sin(a) * sp,
+                radius: 0.34,
+                damage: Math.round(m.atk * 0.8),
+                color: '#1e9ce0',
+                coreColor: '#a8f2ff',
                 life: 0,
                 maxLife: 2.2,
+                applySlow: 2.0,
               });
-            } else if (d <= m.attackRange + 0.55) {
-              this.damagePlayer(m.atk, m.wx, m.wy);
+            }
+            sound.playBowShot(true);
+            continue;
+          }
+          if ((m.skillCd2 ?? 0) <= 0) {
+            m.skillCd2 = 5.4;
+            // 소용돌이/해파리 수류 장판
+            for (let i = 0; i < 2; i++) {
+              const ox = i === 0 ? 0.5 : (Math.random() - 0.5) * 3.8;
+              const oy = i === 0 ? -0.5 : (Math.random() - 0.5) * 3.8;
+              this.bossHazards.push({
+                id: `hz_${this.fxSeq++}`,
+                kind: 'water_vortex',
+                wx: this.playerWx + ox,
+                wy: this.playerWy + oy,
+                radius: 2.25,
+                age: 0,
+                telegraphDuration: 0.75,
+                activeDuration: 3.4,
+                tickTimer: 0,
+                damage: Math.round(m.atk * 0.42),
+              });
+            }
+            sound.playAoeCast();
+            continue;
+          }
+        } else if (m.kind === 'boss_earth') {
+          if ((m.skillCd1 ?? 0) <= 0) {
+            m.skillCd1 = 4.6;
+            // 대지 균열 충격파 (3 directional ground fissure shockwaves)
+            for (const delta of [-0.32, 0, 0.32]) {
+              const a = ang + delta;
+              this.spawnGroundCrack(
+                m.wx + Math.cos(a) * 2.1,
+                m.wy + Math.sin(a) * 2.1,
+                1.35,
+                '#f5b822',
+                '#fff2a8',
+                2.2
+              );
+              const sp = 7.2;
+              this.projectiles.push({
+                id: `pr_${this.fxSeq++}`,
+                fromPlayer: false,
+                kind: 'blade_wave',
+                wx: m.wx,
+                wy: m.wy,
+                vx: Math.cos(a) * sp,
+                vy: Math.sin(a) * sp,
+                radius: 0.42,
+                damage: Math.round(m.atk * 0.85),
+                color: '#f5b822',
+                coreColor: '#fff2a8',
+                life: 0,
+                maxLife: 1.9,
+              });
+            }
+            this.screenShake = Math.max(this.screenShake, 7.0);
+            sound.playAoeBlast();
+            continue;
+          }
+          if ((m.skillCd2 ?? 0) <= 0) {
+            m.skillCd2 = 5.2;
+            // 황금 수정 낙하 (4 crystal meteors)
+            for (let i = 0; i < 4; i++) {
+              const ox = i === 0 ? 0 : (Math.random() - 0.5) * 5.0;
+              const oy = i === 0 ? 0 : (Math.random() - 0.5) * 5.0;
+              this.bossHazards.push({
+                id: `hz_${this.fxSeq++}`,
+                kind: 'crystal_fall',
+                wx: this.playerWx + ox,
+                wy: this.playerWy + oy,
+                radius: 1.65,
+                age: 0,
+                telegraphDuration: 0.9,
+                activeDuration: 0.42,
+                tickTimer: 0,
+                damage: Math.round(m.atk * 1.05),
+              });
+            }
+            sound.playAoeCast();
+            continue;
+          }
+          if ((m.skillCd3 ?? 0) <= 0 && d >= 1.8) {
+            m.skillCd3 = 6.4;
+            // 도끼 회전 돌진
+            m.dashTimer = 0.75;
+            m.dashVx = Math.cos(ang) * 7.8;
+            m.dashVy = Math.sin(ang) * 7.8;
+            m.dashHitCd = 0;
+            sound.playSlash(true);
+            continue;
+          }
+        } else if (m.kind === 'boss_fire') {
+          if ((m.skillCd1 ?? 0) <= 0) {
+            m.skillCd1 = 5.0;
+            // 용암 장판 생성 (3 molten pools)
+            for (let i = 0; i < 3; i++) {
+              const ox = i === 0 ? 0 : (Math.random() - 0.5) * 4.4;
+              const oy = i === 0 ? 0 : (Math.random() - 0.5) * 4.4;
+              this.bossHazards.push({
+                id: `hz_${this.fxSeq++}`,
+                kind: 'lava_pool',
+                wx: this.playerWx + ox,
+                wy: this.playerWy + oy,
+                radius: 1.9,
+                age: 0,
+                telegraphDuration: 0.75,
+                activeDuration: 3.6,
+                tickTimer: 0,
+                damage: Math.round(m.atk * 0.5),
+              });
+            }
+            sound.playAoeCast();
+            continue;
+          }
+          if ((m.skillCd2 ?? 0) <= 0) {
+            m.skillCd2 = 3.8;
+            // 화염 검기 연사 (4 flame crescent blade waves)
+            for (const delta of [-0.36, -0.12, 0.12, 0.36]) {
+              const a = ang + delta;
+              const sp = 7.8;
+              this.projectiles.push({
+                id: `pr_${this.fxSeq++}`,
+                fromPlayer: false,
+                kind: 'blade_wave',
+                wx: m.wx,
+                wy: m.wy,
+                vx: Math.cos(a) * sp,
+                vy: Math.sin(a) * sp,
+                radius: 0.38,
+                damage: Math.round(m.atk * 0.8),
+                color: '#ff5a14',
+                coreColor: '#ffd24c',
+                life: 0,
+                maxLife: 2.0,
+              });
+            }
+            sound.playSlash(true);
+            continue;
+          }
+          if ((m.skillCd3 ?? 0) <= 0 && d >= 1.8) {
+            m.skillCd3 = 6.2;
+            // 폭발 돌진
+            m.dashTimer = 0.45;
+            m.dashVx = Math.cos(ang) * 10.5;
+            m.dashVy = Math.sin(ang) * 10.5;
+            m.dashHitCd = 0;
+            sound.playSlash(true);
+            continue;
+          }
+        } else if (m.kind === 'boss_belial') {
+          if ((m.skillCd1 ?? 0) <= 0) {
+            m.skillCd1 = 4.6;
+            for (let i = 0; i < 3; i++) {
+              const ox = i === 0 ? 0 : (Math.random() - 0.5) * 4.5;
+              const oy = i === 0 ? 0 : (Math.random() - 0.5) * 4.5;
+              this.bossHazards.push({
+                id: `hz_${this.fxSeq++}`,
+                kind: 'hellfire_nova',
+                wx: this.playerWx + ox,
+                wy: this.playerWy + oy,
+                radius: 2.1,
+                age: 0,
+                telegraphDuration: 0.8,
+                activeDuration: 2.2,
+                tickTimer: 0,
+                damage: Math.round(m.atk * 0.65),
+              });
+            }
+            sound.playAoeCast();
+            continue;
+          }
+          if ((m.skillCd2 ?? 0) <= 0) {
+            m.skillCd2 = 3.9;
+            for (let i = -2; i <= 2; i++) {
+              const a = ang + i * 0.24;
+              const sp = 7.6;
+              this.projectiles.push({
+                id: `pr_${this.fxSeq++}`,
+                fromPlayer: false,
+                kind: 'blade_wave',
+                wx: m.wx,
+                wy: m.wy,
+                vx: Math.cos(a) * sp,
+                vy: Math.sin(a) * sp,
+                radius: 0.42,
+                damage: Math.round(m.atk * 0.86),
+                color: '#ff6a14',
+                coreColor: '#ffe066',
+                life: 0,
+                maxLife: 2.1,
+              });
+            }
+            sound.playSlash(true);
+            continue;
+          }
+        }
+      }
+
+      if (m.windupTimer > 0) {
+        m.windupTimer -= dt;
+        if (!m.hasStruckThisSwing && m.windupTimer <= 0.12) {
+          m.hasStruckThisSwing = true;
+          if (m.kind === 'skeleton_mage') {
+            const sp = 5.4;
+            this.projectiles.push({
+              id: `pr_${this.fxSeq++}`,
+              fromPlayer: false,
+              wx: m.wx,
+              wy: m.wy,
+              vx: Math.cos(ang) * sp,
+              vy: Math.sin(ang) * sp,
+              radius: 0.28,
+              damage: m.atk,
+              color: THEME_META[this.map.theme].torchColor,
+              coreColor: '#ffe173',
+              life: 0,
+              maxLife: 2.1,
+            });
+          } else if (m.kind === 'boss_water') {
+            const sp = 8.4;
+            this.projectiles.push({
+              id: `pr_${this.fxSeq++}`,
+              fromPlayer: false,
+              kind: 'pierce_arrow',
+              wx: m.wx,
+              wy: m.wy,
+              vx: Math.cos(ang) * sp,
+              vy: Math.sin(ang) * sp,
+              radius: 0.3,
+              damage: m.atk,
+              color: '#38d2f5',
+              coreColor: '#e8fcff',
+              life: 0,
+              maxLife: 2.0,
+              applySlow: 1.5,
+            });
+          } else if (d <= m.attackRange + 0.55) {
+            this.damagePlayer(m.atk, m.wx, m.wy);
+            if (m.kind === 'boss_wood') {
+              this.spawnParticles(this.playerWx, this.playerWy, 24, 10, '#4ce85c', 'glow_spark', 1.1);
             }
           }
-          continue;
         }
+        continue;
+      }
 
-        if (d <= m.attackRange) {
-          if (m.attackTimer <= 0) {
-            m.windupTimer = 0.42;
-            m.hasStruckThisSwing = false;
-            m.attackTimer = m.attackCooldown;
-          }
-        } else {
-          const slowMult = m.slowTimer > 0 ? 0.55 : 1.0;
-          const speed = m.speed * slowMult * dt;
-          const res = moveWithSlide(this.map, m.wx, m.wy, Math.cos(ang) * speed, Math.sin(ang) * speed, m.radius);
-          m.wx = res.wx;
-          m.wy = res.wy;
-          m.isMoving = true;
-          m.walkTime = (m.walkTime ?? 0) + dt * ((m.speed * slowMult) / 2.05) * 7.2;
+      if (d <= m.attackRange) {
+        if (m.attackTimer <= 0) {
+          m.windupTimer = 0.42;
+          m.hasStruckThisSwing = false;
+          m.attackTimer = m.attackCooldown;
+        }
+      } else {
+        const slowMult = m.slowTimer > 0 ? 0.55 : 1.0;
+        const speed = m.speed * slowMult * dt;
+        const res = moveWithSlide(this.map, m.wx, m.wy, Math.cos(ang) * speed, Math.sin(ang) * speed, m.radius);
+        m.wx = res.wx;
+        m.wy = res.wy;
+        m.isMoving = true;
+        m.walkTime = (m.walkTime ?? 0) + dt * ((m.speed * slowMult) / 2.05) * 7.2;
 
-          if (dist2D(m.wx, m.wy, this.camWx, this.camWy) < 12) {
-            m.stepDustTimer = (m.stepDustTimer ?? 0) - dt;
-            if (m.stepDustTimer <= 0) {
-              m.stepDustTimer = 0.28 + Math.random() * 0.1;
-              this.spawnFootDust(m.wx, m.wy, 1);
-            }
+        if (dist2D(m.wx, m.wy, this.camWx, this.camWy) < 12) {
+          m.stepDustTimer = (m.stepDustTimer ?? 0) - dt;
+          if (m.stepDustTimer <= 0) {
+            m.stepDustTimer = 0.28 + Math.random() * 0.1;
+            this.spawnFootDust(m.wx, m.wy, 1);
           }
         }
+      }
 
-        // Soft separation from other alive monsters
-        for (const o of this.monsters) {
-          if (o === m || o.dead) continue;
-          const odx = m.wx - o.wx;
-          const ody = m.wy - o.wy;
-          const od = Math.hypot(odx, ody);
-          const minD = m.radius + o.radius;
-          if (od > 0.001 && od < minD) {
-            const push = (minD - od) * dt * 3;
-            const sep = moveWithSlide(this.map, m.wx, m.wy, (odx / od) * push, (ody / od) * push, m.radius);
-            m.wx = sep.wx;
-            m.wy = sep.wy;
-          }
+      // Soft separation from other alive monsters
+      for (const o of this.monsters) {
+        if (o === m || o.dead) continue;
+        const odx = m.wx - o.wx;
+        const ody = m.wy - o.wy;
+        const od = Math.hypot(odx, ody);
+        const minD = m.radius + o.radius;
+        if (od > 0.001 && od < minD) {
+          const push = (minD - od) * dt * 3;
+          const sep = moveWithSlide(this.map, m.wx, m.wy, (odx / od) * push, (ody / od) * push, m.radius);
+          m.wx = sep.wx;
+          m.wy = sep.wy;
         }
       }
     }
 
     this.monsters = this.monsters.filter((m) => !m.dead || m.deathTimer < 0.6);
+  }
+
+  private updateBossHazards(dt: number): void {
+    for (const hz of this.bossHazards) {
+      hz.age += dt;
+      if (hz.age < hz.telegraphDuration) continue;
+      if (this.playerDead) continue;
+
+      const d = dist2D(this.playerWx, this.playerWy, hz.wx, hz.wy);
+
+      if (hz.kind === 'crystal_fall') {
+        if (!hz.hasBurst) {
+          hz.hasBurst = true;
+          this.spawnGroundCrack(hz.wx, hz.wy, hz.radius * 0.78, '#f5b822', '#fff2a8', 1.8);
+          this.spawnParticles(hz.wx, hz.wy, 22, 16, '#ffd04d', 'glow_spark', 1.3);
+          this.screenShake = Math.max(this.screenShake, 7.5);
+          sound.playAoeBlast();
+          if (d <= hz.radius + 0.25) {
+            this.damagePlayer(hz.damage, hz.wx, hz.wy);
+          }
+        }
+        continue;
+      }
+
+      // Gentle pull toward center for water vortex jellyfish whirlpool
+      if (hz.kind === 'water_vortex' && d <= hz.radius + 0.8 && d > 0.2) {
+        const pullAng = Math.atan2(hz.wy - this.playerWy, hz.wx - this.playerWx);
+        const pull = moveWithSlide(
+          this.map,
+          this.playerWx,
+          this.playerWy,
+          Math.cos(pullAng) * 1.65 * dt,
+          Math.sin(pullAng) * 1.65 * dt,
+          0.3
+        );
+        this.playerWx = pull.wx;
+        this.playerWy = pull.wy;
+      }
+
+      hz.tickTimer -= dt;
+      if (hz.tickTimer <= 0 && d <= hz.radius + 0.15) {
+        hz.tickTimer = 0.72;
+        this.damagePlayer(hz.damage, hz.wx, hz.wy);
+        if (hz.kind === 'vine_snare') {
+          this.playerRootTimer = Math.max(this.playerRootTimer, 0.85);
+          this.playerSlowTimer = Math.max(this.playerSlowTimer, 1.8);
+          this.addFloatingText(this.playerWx, this.playerWy, 94, '속박!', '#66f06e', 13);
+        } else if (hz.kind === 'water_vortex') {
+          this.playerSlowTimer = Math.max(this.playerSlowTimer, 1.4);
+        }
+      }
+    }
+    this.bossHazards = this.bossHazards.filter((hz) => hz.age < hz.telegraphDuration + hz.activeDuration);
   }
 
   private damagePlayer(rawAtk: number, fromWx?: number, fromWy?: number): void {
@@ -2191,16 +2950,26 @@ export class GameEngine {
             }
           }
         }
-      } else if (dist2D(pr.wx, pr.wy, this.playerWx, this.playerWy) <= pr.radius + 0.35) {
+      } else if (!pr.hasHitPlayer && dist2D(pr.wx, pr.wy, this.playerWx, this.playerWy) <= pr.radius + 0.36) {
+        pr.hasHitPlayer = true;
         this.damagePlayer(pr.damage, pr.wx, pr.wy);
-        pr.life = pr.maxLife;
+        if (pr.applySlow) {
+          this.playerSlowTimer = Math.max(this.playerSlowTimer, pr.applySlow);
+        }
+        if (pr.applyPoison) {
+          this.playerPoisonTimer = Math.max(this.playerPoisonTimer, pr.applyPoison);
+          this.playerPoisonTick = Math.min(this.playerPoisonTick || 0.65, 0.65);
+        }
+        if (pr.kind !== 'pierce_arrow') {
+          pr.life = pr.maxLife;
+        }
       }
     }
     this.projectiles = this.projectiles.filter((p) => p.life < p.maxLife);
   }
 
   private updateDrops(dt: number): void {
-    const autoPickupIds: GroundDrop[] = [];
+    const autoPickupList: GroundDrop[] = [];
     for (const d of this.drops) {
       d.age += dt;
       if (d.z > 0 || d.vz > 0) {
@@ -2223,11 +2992,34 @@ export class GameEngine {
           }
         }
       }
-      if (!this.playerDead && d.kind === 'gold' && d.age > 0.35 && dist2D(this.playerWx, this.playerWy, d.wx, d.wy) <= 1.35) {
-        autoPickupIds.push(d);
+
+      // Magnetic auto-pickup for gold & equipment within 3.8 tiles
+      if (!this.playerDead && d.age >= 0.25) {
+        let canProcess = d.kind === 'gold';
+        if (d.kind === 'item' && d.item) {
+          const curPower = this.equipped[d.item.slot]?.powerScore ?? 0;
+          const willAutoEquip = this.autoEquipEnabled && d.item.powerScore > curPower;
+          const willAutoSalvage = this.shouldAutoSalvage(d.item, curPower);
+          canProcess = this.inventory.length < MAX_INVENTORY || willAutoEquip || willAutoSalvage;
+        }
+
+        const dist = dist2D(this.playerWx, this.playerWy, d.wx, d.wy);
+        if (canProcess && dist <= 3.8) {
+          if (dist <= 0.95) {
+            autoPickupList.push(d);
+          } else {
+            const ang = Math.atan2(this.playerWy - d.wy, this.playerWx - d.wx);
+            const pull = (9.5 + (3.8 - dist) * 4.5) * dt;
+            d.wx += Math.cos(ang) * Math.min(dist, pull);
+            d.wy += Math.sin(ang) * Math.min(dist, pull);
+          }
+        } else if (!canProcess && dist <= 1.2 && this.bagFullToastCd <= 0) {
+          this.bagFullToastCd = 3.5;
+          this.pushToast('가방이 가득 찼습니다! [I]에서 일괄 분해를 실행하세요.', '#ff5959');
+        }
       }
     }
-    for (const gd of autoPickupIds) {
+    for (const gd of autoPickupList) {
       this.pickupDrop(gd);
     }
   }
@@ -2270,15 +3062,16 @@ export class GameEngine {
     const vw = this.virtualW;
     const vh = this.virtualH;
     const isCompactMobile = this.worldZoom < 0.9 || this.viewW < 640;
+    const theme = this.map.theme;
 
     ctx.setTransform(this.dpr * this.worldZoom, 0, 0, this.dpr * this.worldZoom, 0, 0);
     ctx.save();
 
-    // Warm obsidian abyss background
-    ctx.fillStyle = '#090807';
+    // Biome-themed abyss background
+    ctx.fillStyle = getThemeAbyssBg(theme);
     ctx.fillRect(0, 0, vw, vh);
 
-    // High-frequency directional combat screen shake (strongest during hit-stop!)
+    // High-frequency directional combat screen shake
     if (this.screenShake > 0.1) {
       const bias = this.hitStopTimer > 0 ? 1.35 : 0.85;
       const sx =
@@ -2290,10 +3083,10 @@ export class GameEngine {
       ctx.translate(sx, sy);
     }
 
-    // 1. Textured obsidian basalt floor tiles + AO
+    // 1. Theme-baked floor tiles + AO + sigil altar
     renderFloorLayer(ctx, this.map, this.camWx, this.camWy, vw, vh, this.simTime);
 
-    // 2. Dynamic warm orange floor light pools & active skill floor illumination
+    // 2. Dynamic theme-colored floor light pools
     renderFloorLightPools(
       ctx,
       this.map,
@@ -2311,14 +3104,15 @@ export class GameEngine {
     // 3. Molten / arcane floor crack decals
     renderGroundCracks(ctx, this.groundCracks, this.camWx, this.camWy, vw, vh);
 
-    // 4. Click ripples & ground AoE magic circles underneath actors
+    // 4. Click ripples, Boss hazard telegraphs/zones & player AoE magic circles
     renderClickRipples(ctx, this.ripples, this.camWx, this.camWy, vw, vh);
+    renderBossHazards(ctx, this.bossHazards, this.camWx, this.camWy, vw, vh, this.simTime);
     renderAoeVfx(ctx, this.aoes, this.camWx, this.camWy, vw, vh);
 
     // 5. Additive heroine afterimages trailing behind dash/swings
     renderAfterimages(ctx, this.afterimages, this.camWx, this.camWy, vw, vh);
 
-    // 6. Depth-sorted world drawables (walls, pillars, torches, shrines, monsters, player)
+    // 6. Depth-sorted world drawables
     const playerDepth = getIsoDepth(this.playerWx, this.playerWy);
     const playerScreen = worldToScreen(this.playerWx, this.playerWy, this.camWx, this.camWy, vw, vh);
 
@@ -2339,9 +3133,18 @@ export class GameEngine {
         const depth = getIsoDepth(wx, wy);
         drawList.push({
           depth,
-          draw: () => drawWallOrPillar(ctx, k, s.x, s.y, playerDepth, depth, playerScreen.x, playerScreen.y, x, y),
+          draw: () => drawWallOrPillar(ctx, k, s.x, s.y, playerDepth, depth, playerScreen.x, playerScreen.y, x, y, theme),
         });
       }
+    }
+
+    for (const pr of this.map.props) {
+      const s = worldToScreen(pr.wx, pr.wy, this.camWx, this.camWy, vw, vh);
+      if (s.x < -80 || s.x > vw + 80 || s.y < -100 || s.y > vh + 80) continue;
+      drawList.push({
+        depth: getIsoDepth(pr.wx, pr.wy),
+        draw: () => drawDungeonProp(ctx, pr, s.x, s.y, this.simTime),
+      });
     }
 
     for (const t of this.map.torches) {
@@ -2349,7 +3152,7 @@ export class GameEngine {
       if (s.x < -80 || s.x > vw + 80 || s.y < -80 || s.y > vh + 80) continue;
       drawList.push({
         depth: getIsoDepth(t.wx, t.wy),
-        draw: () => drawTorchBrazier(ctx, s.x, s.y, this.simTime, t.phase),
+        draw: () => drawTorchBrazier(ctx, s.x, s.y, this.simTime, t.phase, theme),
       });
     }
 
@@ -2360,6 +3163,17 @@ export class GameEngine {
         depth: getIsoDepth(sh.wx, sh.wy),
         draw: () => drawShrineChest(ctx, sh, s.x, s.y, this.simTime),
       });
+    }
+
+    if (this.portal) {
+      const portalRef = this.portal;
+      const ps = worldToScreen(portalRef.wx, portalRef.wy, this.camWx, this.camWy, vw, vh);
+      if (ps.x >= -140 && ps.x <= vw + 140 && ps.y >= -180 && ps.y <= vh + 140) {
+        drawList.push({
+          depth: getIsoDepth(portalRef.wx, portalRef.wy),
+          draw: () => drawStagePortal(ctx, portalRef, ps.x, ps.y, this.simTime),
+        });
+      }
     }
 
     for (const m of this.monsters) {
@@ -2394,13 +3208,13 @@ export class GameEngine {
     drawList.sort((a, b) => a.depth - b.depth);
     for (const item of drawList) item.draw();
 
-    // 7. Additive melee slash waves, projectiles, star impact flashes, multi-layer particles
+    // 7. Additive slash waves, projectiles, flashes & ambient elemental particles
     renderSlashVfx(ctx, this.slashes, this.camWx, this.camWy, vw, vh);
     renderProjectiles(ctx, this.projectiles, this.camWx, this.camWy, vw, vh);
     renderImpactFlashes(ctx, this.impactFlashes, this.camWx, this.camWy, vw, vh);
     renderParticles(ctx, this.particles, this.camWx, this.camWy, vw, vh);
 
-    // 8. Atmospheric warm torch haze + gothic edge vignette
+    // 8. Theme atmospheric haze + gothic vignette
     renderLightingOverlay(
       ctx,
       this.map,
@@ -2413,7 +3227,7 @@ export class GameEngine {
       this.simTime
     );
 
-    // 9. Ground drops & crisp non-overlapping Diablo 2 nameplates (above vignette for instant readability!)
+    // 9. Ground drops & crisp nameplates
     renderGroundDrops(
       ctx,
       this.drops,
@@ -2426,29 +3240,53 @@ export class GameEngine {
       isCompactMobile
     );
 
-    // 10. Floating damage numbers
+    // 10. Floating damage & loot texts
     renderFloatingTexts(ctx, this.floatingTexts, this.camWx, this.camWy, vw, vh);
 
     ctx.restore();
 
-    // 11. Automap (drawn in unzoomed CSS pixels so it stays crisp in top-right corner)
+    // 11. Automap with stage portal marker
     if (this.showMinimap) {
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-      renderMinimap(ctx, this.map, this.playerWx, this.playerWy, this.monsters, this.drops, this.viewW, this.viewW < 640);
+      renderMinimap(
+        ctx,
+        this.map,
+        this.playerWx,
+        this.playerWy,
+        this.monsters,
+        this.drops,
+        this.viewW,
+        this.viewW < 640,
+        this.portal
+      );
     }
   }
 
   private emitHud(): void {
     const cfg = CHARACTERS[this.characterId];
-    const targetMon =
-      this.monsters.find((m) => !m.dead && (m.id === this.hoveredMonsterId || m.id === this.attackTargetId)) ??
-      null;
     const alive = this.monsters.filter((m) => !m.dead);
-    const bossAlive = alive.some((m) => m.isBoss);
+    const bossMon = alive.find((m) => m.isBoss) ?? null;
+    const explicitTarget =
+      alive.find((m) => m.id === this.hoveredMonsterId || m.id === this.attackTargetId) ?? null;
+    // Keep Boss HP bar + portrait pinned throughout the boss encounter!
+    const targetMon =
+      explicitTarget ??
+      (bossMon && (bossMon.introShown || dist2D(this.playerWx, this.playerWy, bossMon.wx, bossMon.wy) <= 11.0)
+        ? bossMon
+        : null);
+    const bossAlive = Boolean(bossMon);
 
     let nearbyLootCount = 0;
     let nearestLootLabel: string | null = null;
     let nearestLootDist = 6.5;
+    if (this.portal) {
+      const dp = dist2D(this.playerWx, this.playerWy, this.portal.wx, this.portal.wy);
+      if (dp <= 5.5) {
+        nearbyLootCount++;
+        nearestLootLabel = this.portal.label;
+        nearestLootDist = dp;
+      }
+    }
     for (const sh of this.map.shrines) {
       if (sh.used) continue;
       const d = dist2D(this.playerWx, this.playerWy, sh.wx, sh.wy);
@@ -2482,6 +3320,11 @@ export class GameEngine {
       maxMp: this.stats.maxMp,
       gold: this.gold,
       kills: this.kills,
+      stage: this.stage,
+      maxStages: MAX_STAGES,
+      stageTheme: this.map.theme,
+      portalOpen: Boolean(this.portal),
+      gameCleared: this.gameCleared,
       stats: { ...this.stats },
       basicAtkCd: this.basicAtkCd,
       basicAtkMaxCd: cfg.basicAttack.cooldown,
@@ -2491,8 +3334,10 @@ export class GameEngine {
       skill2MaxCd: cfg.skills.skill2.cooldown,
       dashCd: this.dashCd,
       dashMaxCd: 1.9,
-      hpPotions: this.hpPotions,
-      mpPotions: this.mpPotions,
+      hpPotionCd: this.hpPotionCd,
+      hpPotionMaxCd: POTION_MAX_CD,
+      mpPotionCd: this.mpPotionCd,
+      mpPotionMaxCd: POTION_MAX_CD,
       lowManaFlash: this.lowManaFlash,
       zoneName: getZoneName(this.map, this.playerWx, this.playerWy),
       monstersAlive: alive.length,
@@ -2500,6 +3345,9 @@ export class GameEngine {
       inventory: [...this.inventory],
       equipped: { ...this.equipped },
       unseenLootCount: this.unseenLootCount,
+      autoEquipEnabled: this.autoEquipEnabled,
+      autoSalvageEnabled: this.autoSalvageEnabled,
+      salvageRarities: { ...this.salvageRarities },
       showLootLabels: this.showLootLabels,
       showMinimap: this.showMinimap,
       muted: sound.muted,
@@ -2509,6 +3357,8 @@ export class GameEngine {
             id: targetMon.id,
             name: targetMon.name,
             title: targetMon.title,
+            portraitUrl: targetMon.portraitUrl,
+            bossElement: targetMon.bossElement,
             hp: Math.max(0, Math.round(targetMon.hp)),
             maxHp: targetMon.maxHp,
             level: targetMon.level,

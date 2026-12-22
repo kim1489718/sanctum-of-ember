@@ -18,14 +18,34 @@ function detectTouchViewport(): boolean {
   return window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 920;
 }
 
+function getDevInitialPhase(): ScreenPhase {
+  if (import.meta.env.DEV && typeof window !== 'undefined') {
+    if (new URLSearchParams(window.location.search).get('autostart') === '1') {
+      return 'playing';
+    }
+  }
+  return 'title';
+}
+
+function getDevInitialChar(): CharacterId {
+  if (import.meta.env.DEV && typeof window !== 'undefined') {
+    const c = new URLSearchParams(window.location.search).get('char');
+    if (c === 'aoi' || c === 'edel' || c === 'scarlet' || c === 'sylvia') {
+      return c;
+    }
+  }
+  return 'aoi';
+}
+
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
-  const [screenPhase, setScreenPhase] = useState<ScreenPhase>('title');
-  const [selectedCharId, setSelectedCharId] = useState<CharacterId>('aoi');
+  const [screenPhase, setScreenPhase] = useState<ScreenPhase>(getDevInitialPhase);
+  const [selectedCharId, setSelectedCharId] = useState<CharacterId>(getDevInitialChar);
   const [muted, setMuted] = useState<boolean>(sound.muted);
   const [hud, setHud] = useState<HudState | null>(null);
   const [touchUiEnabled, setTouchUiEnabled] = useState<boolean>(detectTouchViewport);
+  const [victoryDismissed, setVictoryDismissed] = useState<boolean>(false);
   const manualTouchOverrideRef = useRef(false);
 
   useEffect(() => {
@@ -93,6 +113,7 @@ export default function App() {
   const handleDeploy = () => {
     sound.unlock();
     sound.playUiClick();
+    setVictoryDismissed(false);
     setScreenPhase('playing');
   };
 
@@ -193,7 +214,10 @@ export default function App() {
             onUnequipSlot={(slot) => engineRef.current?.unequipSlot(slot)}
             onSalvageItem={(id) => engineRef.current?.salvageItem(id)}
             onAutoEquip={() => engineRef.current?.autoEquipBest()}
-            onSalvageNormals={() => engineRef.current?.salvageNormals()}
+            onBatchSalvage={() => engineRef.current?.batchSalvage()}
+            onToggleAutoEquip={() => engineRef.current?.toggleAutoEquip()}
+            onToggleAutoSalvage={() => engineRef.current?.toggleAutoSalvage()}
+            onToggleSalvageRarity={(r) => engineRef.current?.toggleSalvageRarity(r)}
           />
 
           <DiabloBottomHud
@@ -218,7 +242,10 @@ export default function App() {
                     id="btn-respawn"
                     type="button"
                     className="gothic-btn accent lg"
-                    onClick={() => engineRef.current?.restartGame()}
+                    onClick={() => {
+                      setVictoryDismissed(false);
+                      engineRef.current?.restartGame();
+                    }}
                   >
                     성소에서 다시 시작
                   </button>
@@ -229,6 +256,49 @@ export default function App() {
                     onClick={handleReturnToSelect}
                   >
                     캐릭터 선택
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {hud.gameCleared && !hud.playerDead && !victoryDismissed && (
+            <div id="victory-overlay" className="victory-overlay" role="dialog" aria-modal="true" aria-label="성당 정복 완료">
+              <div className="victory-card">
+                <span className="victory-kicker">SANCTUM CONQUERED · STAGE 22 CLEAR</span>
+                <h2 className="victory-title">창염의 성당 정복 완료!</h2>
+                <p className="victory-sub">
+                  타락한 심문관 벨리알과 4대 속성 군주를 모두 토벌했습니다.
+                  <br />
+                  총 토벌 {hud.kills} · LV.{hud.level} · 보유 골드 {hud.gold.toLocaleString()} G
+                </p>
+                <div className="victory-actions">
+                  <button
+                    id="btn-new-run"
+                    type="button"
+                    className="gothic-btn accent lg"
+                    onClick={() => {
+                      setVictoryDismissed(false);
+                      engineRef.current?.restartGame();
+                    }}
+                  >
+                    새 원정 시작 (1층)
+                  </button>
+                  <button
+                    id="btn-victory-select"
+                    type="button"
+                    className="gothic-btn lg"
+                    onClick={handleReturnToSelect}
+                  >
+                    캐릭터 선택
+                  </button>
+                  <button
+                    id="btn-victory-close"
+                    type="button"
+                    className="gothic-btn lg"
+                    onClick={() => setVictoryDismissed(true)}
+                  >
+                    닫기
                   </button>
                 </div>
               </div>

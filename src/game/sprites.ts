@@ -6,7 +6,11 @@ export type SpriteKey =
   | 'skeleton_warrior'
   | 'skeleton_mage'
   | 'hell_demon'
-  | 'boss_belial';
+  | 'boss_belial'
+  | 'boss_wood'
+  | 'boss_water'
+  | 'boss_earth'
+  | 'boss_fire';
 
 export const WALK_FRAMES = 4;
 
@@ -31,6 +35,10 @@ const ALL_KEYS: SpriteKey[] = [
   'skeleton_mage',
   'hell_demon',
   'boss_belial',
+  'boss_wood',
+  'boss_water',
+  'boss_earth',
+  'boss_fire',
 ];
 
 const cache = new Map<SpriteKey, SpriteAsset>();

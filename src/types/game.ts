@@ -43,7 +43,10 @@ export interface EquipItem {
   isNew?: boolean;
 }
 
-export type DropKind = 'gold' | 'item' | 'potion_hp' | 'potion_mp';
+export type ElementTheme = 'wood' | 'water' | 'earth' | 'fire';
+export type DungeonTheme = ElementTheme | 'abyss';
+
+export type DropKind = 'gold' | 'item';
 
 export interface ScreenRect {
   x: number;
@@ -76,13 +79,21 @@ export type MonsterKind =
   | 'skeleton_warrior'
   | 'skeleton_mage'
   | 'hell_demon'
-  | 'boss_belial';
+  | 'boss_belial'
+  | 'boss_wood'
+  | 'boss_water'
+  | 'boss_earth'
+  | 'boss_fire';
 
 export interface Monster {
   id: string;
   kind: MonsterKind;
   name: string;
   title?: string;
+  enName?: string;
+  bossElement?: DungeonTheme;
+  portraitUrl?: string;
+  cutinUrl?: string;
   isElite?: boolean;
   isBoss?: boolean;
   wx: number;
@@ -110,6 +121,15 @@ export interface Monster {
   bleedTickTimer: number;
   bleedDps: number;
   slowTimer: number;
+  provokedTimer?: number;
+  skillCd1?: number;
+  skillCd2?: number;
+  skillCd3?: number;
+  dashTimer?: number;
+  dashVx?: number;
+  dashVy?: number;
+  dashHitCd?: number;
+  introShown?: boolean;
   stepDustTimer?: number;
   walkTime?: number;
   animTime: number;
@@ -122,10 +142,24 @@ export interface Monster {
   isMoving?: boolean;
 }
 
+export interface BossHazardZone {
+  id: string;
+  kind: 'vine_snare' | 'water_vortex' | 'crystal_fall' | 'lava_pool' | 'hellfire_nova';
+  wx: number;
+  wy: number;
+  radius: number;
+  age: number;
+  telegraphDuration: number;
+  activeDuration: number;
+  tickTimer: number;
+  damage: number;
+  hasBurst?: boolean;
+}
+
 export interface Projectile {
   id: string;
   fromPlayer: boolean;
-  kind?: 'orb' | 'arrow' | 'pierce_arrow';
+  kind?: 'orb' | 'arrow' | 'pierce_arrow' | 'spore' | 'blade_wave';
   wx: number;
   wy: number;
   vx: number;
@@ -140,6 +174,9 @@ export interface Projectile {
   hitMonsterIds?: string[];
   critBonus?: number;
   mpOnHit?: number;
+  applySlow?: number;
+  applyPoison?: number;
+  hasHitPlayer?: boolean;
 }
 
 export interface SlashVfx {
@@ -233,7 +270,10 @@ export interface Particle {
     | 'glow_spark'
     | 'shockring'
     | 'dust'
-    | 'lightning';
+    | 'lightning'
+    | 'firefly'
+    | 'bubble'
+    | 'sand';
 }
 
 export interface FloatingText {
@@ -351,13 +391,39 @@ export interface DungeonShrine {
   label: string;
 }
 
+export interface DungeonProp {
+  kind:
+    | 'vine_cluster'
+    | 'moss_shroom'
+    | 'ice_crystal'
+    | 'coral_fan'
+    | 'gold_crystal'
+    | 'canyon_rock'
+    | 'lava_vent'
+    | 'obsidian_spire';
+  wx: number;
+  wy: number;
+  scale: number;
+  seed: number;
+}
+
+export interface StagePortal {
+  wx: number;
+  wy: number;
+  targetStage: number;
+  age: number;
+  label: string;
+}
+
 export interface DungeonMap {
   width: number;
   height: number;
+  theme: DungeonTheme;
   tiles: TileKind[][];
   explored: boolean[][];
   torches: TorchLight[];
   shrines: DungeonShrine[];
+  props: DungeonProp[];
   playerSpawn: { wx: number; wy: number };
   zoneNames: { name: string; cx: number; cy: number; radius: number }[];
 }
@@ -369,7 +435,10 @@ export interface ToastNotice {
 }
 
 export interface CutInState {
-  characterId: CharacterId;
+  kind: 'skill' | 'boss';
+  themeKey: string;
+  imageUrl: string;
+  subtitle: string;
   skillName: string;
   active: boolean;
   key: number;
@@ -386,6 +455,11 @@ export interface HudState {
   maxMp: number;
   gold: number;
   kills: number;
+  stage: number;
+  maxStages: number;
+  stageTheme: DungeonTheme;
+  portalOpen: boolean;
+  gameCleared: boolean;
   stats: ComputedStats;
   basicAtkCd: number;
   basicAtkMaxCd: number;
@@ -395,8 +469,10 @@ export interface HudState {
   skill2MaxCd: number;
   dashCd: number;
   dashMaxCd: number;
-  hpPotions: number;
-  mpPotions: number;
+  hpPotionCd: number;
+  hpPotionMaxCd: number;
+  mpPotionCd: number;
+  mpPotionMaxCd: number;
   lowManaFlash: number;
   zoneName: string;
   monstersAlive: number;
@@ -404,6 +480,9 @@ export interface HudState {
   inventory: EquipItem[];
   equipped: Partial<Record<EquipSlot, EquipItem>>;
   unseenLootCount: number;
+  autoEquipEnabled: boolean;
+  autoSalvageEnabled: boolean;
+  salvageRarities: Record<'normal' | 'magic' | 'rare', boolean>;
   showLootLabels: boolean;
   showMinimap: boolean;
   muted: boolean;
@@ -412,6 +491,8 @@ export interface HudState {
     id: string;
     name: string;
     title?: string;
+    portraitUrl?: string;
+    bossElement?: DungeonTheme;
     hp: number;
     maxHp: number;
     level: number;
