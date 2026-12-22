@@ -641,13 +641,14 @@ export function renderFloorLightPools(
     const k = Math.min(1, aoe.age * 8) * (1 - aoe.age / aoe.duration);
     if (k <= 0) continue;
     const as = worldToScreen(aoe.wx, aoe.wy, camWx, camWy, viewW, viewH, 0);
+    const pal = CHARACTERS[aoe.characterId].palette;
     ctx.save();
     ctx.translate(as.x, as.y);
     ctx.scale(1, 0.52);
-    ctx.globalAlpha = k * 0.4;
+    ctx.globalAlpha = k * 0.42;
     const ag = ctx.createRadialGradient(0, 0, 12, 0, 0, aoe.radius * 125);
-    ag.addColorStop(0, aoe.characterId === 'aoi' ? 'rgba(255, 162, 42, 0.85)' : 'rgba(100, 232, 248, 0.85)');
-    ag.addColorStop(0.55, aoe.characterId === 'aoi' ? 'rgba(255, 92, 16, 0.35)' : 'rgba(255, 132, 24, 0.32)');
+    ag.addColorStop(0, pal.slashPrimary);
+    ag.addColorStop(0.55, pal.slashSecondary);
     ag.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = ag;
     ctx.beginPath();

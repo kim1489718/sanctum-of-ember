@@ -8,12 +8,11 @@ interface SkillCutInProps {
 export function SkillCutIn({ cutIn }: SkillCutInProps) {
   if (!cutIn || !cutIn.active) return null;
   const cfg = CHARACTERS[cutIn.characterId];
-  const isAoi = cutIn.characterId === 'aoi';
 
   return (
     <div
       key={cutIn.key}
-      className={`skill-cutin-overlay ${isAoi ? 'theme-aoi' : 'theme-edel'}`}
+      className={`skill-cutin-overlay theme-${cutIn.characterId}`}
       aria-hidden="true"
     >
       <div className="cutin-band">

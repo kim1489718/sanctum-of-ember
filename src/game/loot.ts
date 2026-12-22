@@ -1,6 +1,7 @@
 import type {
   AffixKey,
   CharacterConfig,
+  CharacterId,
   ComputedStats,
   EquipItem,
   EquipSlot,
@@ -34,7 +35,7 @@ export const SLOT_LABEL: Record<EquipSlot, string> = {
 };
 
 const BASE_ITEMS: Record<EquipSlot, string[]> = {
-  weapon: ['강철 장검', '성당 대검', '처형인의 도', '창염 세이버', '흑철 랜스'],
+  weapon: ['강철 장검', '성당 대검', '처형인의 도', '창염 세이버', '흑철 랜스', '십자 할버드', '창공 전술궁'],
   armor: ['장교 외투', '흑철 코트', '심문관 롱코트', '성전사 전투복', '황혼의 케이프'],
   helm: ['철제 군모', '근위병 제모', '성당 모자', '집행관 정모', '흑철 관'],
   boots: ['가죽 군화', '강철 전투화', '추격자 부츠', '성당 장화', '백색 그리브'],
@@ -71,6 +72,32 @@ const UNIQUE_POOL: UniqueDef[] = [
       { key: 'maxMp', label: '최대 마나', value: 35 },
     ],
     flavorText: '“검신이 푸른 불꽃을 품으면, 성당의 어둠이 두 갈래로 갈라진다.”',
+  },
+  {
+    name: '스칼렛의 홍련 십자창',
+    slot: 'weapon',
+    baseName: '그랜드 할버드',
+    atk: 51,
+    def: 2,
+    affixes: [
+      { key: 'atk', label: '공격력', value: 15 },
+      { key: 'maxHp', label: '최대 체력', value: 85 },
+      { key: 'lifeOnHit', label: '적중 시 생명력 회복', value: 10 },
+    ],
+    flavorText: '“황금빛 십자날이 스친 자리마다 붉은 장미처럼 창염이 피어난다.”',
+  },
+  {
+    name: '실비아의 창공 뇌전궁',
+    slot: 'weapon',
+    baseName: '아크 컴파운드',
+    atk: 48,
+    def: 0,
+    affixes: [
+      { key: 'critRate', label: '치명타 확률', value: 17, suffix: '%' },
+      { key: 'moveSpeedPct', label: '이동 속도', value: 12, suffix: '%' },
+      { key: 'maxMp', label: '최대 마나', value: 50 },
+    ],
+    flavorText: '“당겨진 시위가 울리면, 성당의 잿빛 천장 아래 푸른 벼락이 내리꽂힌다.”',
   },
   {
     name: '백야의 심문관 코트',
@@ -312,26 +339,39 @@ export function generateEquipment(level: number, forcedRarity?: Rarity, forcedSl
   return item;
 }
 
-export function createStarterEquipment(charId: 'aoi' | 'edel'): Partial<Record<EquipSlot, EquipItem>> {
+export function createStarterEquipment(charId: CharacterId): Partial<Record<EquipSlot, EquipItem>> {
+  const weaponNames: Record<CharacterId, { name: string; base: string; atk: number; flavor: string }> = {
+    aoi: { name: '제식 창염 세이버', base: '제식 검', atk: 12, flavor: '푸른 불꽃이 깃든 성당 집행관의 표준 장검.' },
+    edel: { name: '제식 백야 장검', base: '제식 검', atk: 13, flavor: '백야 심문관에게 지급되는 예리한 표준 검.' },
+    scarlet: { name: '제식 홍련 십자창', base: '십자 할버드', atk: 14, flavor: '긴 사거리와 관통력을 겸비한 창기사의 십자창.' },
+    sylvia: { name: '제식 창공 전술궁', base: '아크 컴파운드', atk: 12, flavor: '푸른 마력 화살을 쏘아 올리는 저격수의 전술궁.' },
+  };
+  const armorNames: Record<CharacterId, string> = {
+    aoi: '주황빛 장교 외투',
+    edel: '흑야의 전술 외투',
+    scarlet: '홍련의 지휘관 외투',
+    sylvia: '창공의 저격수 망토',
+  };
+  const w = weaponNames[charId];
   return {
     weapon: {
       id: makeId('start'),
-      name: charId === 'aoi' ? '제식 창염 세이버' : '제식 백야 장검',
-      baseName: '제식 검',
+      name: w.name,
+      baseName: w.base,
       slot: 'weapon',
       rarity: 'normal',
       level: 1,
-      atk: 12,
+      atk: w.atk,
       def: 0,
       affixes: [],
-      flavorText: '성당 파견 집행관에게 지급되는 표준 무장.',
+      flavorText: w.flavor,
       sellValue: 15,
-      powerScore: 37,
+      powerScore: Math.round(w.atk * 3.1),
       iconKey: 'weapon',
     },
     armor: {
       id: makeId('start'),
-      name: charId === 'aoi' ? '주황빛 장교 외투' : '흑야의 전술 외투',
+      name: armorNames[charId],
       baseName: '장교 외투',
       slot: 'armor',
       rarity: 'normal',

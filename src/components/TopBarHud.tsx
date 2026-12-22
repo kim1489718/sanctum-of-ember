@@ -8,6 +8,7 @@ interface TopBarHudProps {
   onToggleMap: () => void;
   onToggleMute: () => void;
   onToggleTouchUi: () => void;
+  onReturnToSelect: () => void;
 }
 
 export function TopBarHud({
@@ -18,6 +19,7 @@ export function TopBarHud({
   onToggleMap,
   onToggleMute,
   onToggleTouchUi,
+  onReturnToSelect,
 }: TopBarHudProps) {
   const target = hud.targetMonster;
   const targetPct = target ? Math.max(0, Math.min(100, (target.hp / target.maxHp) * 100)) : 0;
@@ -55,17 +57,27 @@ export function TopBarHud({
           </div>
         ) : (
           <div className="controls-hint-strip">
-            <span><strong>좌클릭</strong> 이동·공격·줍기</span>
-            <span><strong>우클릭 / 2</strong> 광역 마법</span>
-            <span><strong>1</strong> 근접 베기</span>
-            <span><strong>Q / W</strong> 물약</span>
-            <span><strong>I</strong> 인벤토리</span>
-            <span><strong>C</strong> 캐릭터 교체</span>
+            <span><strong>좌클릭</strong> 이동·공격</span>
+            <span><strong>E</strong> 스킬1</span>
+            <span><strong>우클릭/R</strong> 궁극기</span>
+            <span><strong>1~4/C</strong> 교대</span>
+            <span><strong>Q/W</strong> 물약</span>
+            <span><strong>I</strong> 가방</span>
           </div>
         )}
       </div>
 
       <div className="top-right-actions">
+        <button
+          id="btn-return-select"
+          type="button"
+          className="gothic-btn"
+          onClick={onReturnToSelect}
+          title="캐릭터 선택 화면으로 돌아가기"
+        >
+          <span className="label-desktop">캐릭터 선택</span>
+          <span className="label-mobile">선택</span>
+        </button>
         <button
           id="btn-summon-wave"
           type="button"

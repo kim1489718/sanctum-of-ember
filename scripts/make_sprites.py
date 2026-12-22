@@ -14,6 +14,8 @@ SPRITES = [
     ("skeleton_mage", f"{RAW_DIR}/sprite_skeleton_mage_raw_1797899961406.jpg", 340),
     ("hell_demon", f"{RAW_DIR}/sprite_hell_demon_raw_1797899961852.jpg", 370),
     ("boss_belial", f"{RAW_DIR}/sprite_boss_belial_raw_1797899960801.jpg", 440),
+    ("scarlet", f"{RAW_DIR}/sprite_scarlet_raw_1797918089641.jpg", 340),
+    ("sylvia", f"{RAW_DIR}/sprite_sylvia_raw_1797918085997.jpg", 340),
 ]
 
 WORK_SIZE = 640
@@ -44,6 +46,7 @@ def process_sprite(name: str, src_path: str, out_size: int) -> Image.Image:
             r, g, b = px[x, y]
             br.append(r); bg.append(g); bb.append(b)
     bg_r, bg_g, bg_b = median(br), median(bg), median(bb)
+    is_green_bg = bg_g > bg_r + 60 and bg_g > bg_b + 60
 
     def bg_dist(r, g, b):
         return math.sqrt((r - bg_r) ** 2 + (g - bg_g) ** 2 + (b - bg_b) ** 2)
@@ -51,8 +54,18 @@ def process_sprite(name: str, src_path: str, out_size: int) -> Image.Image:
     def mag_dom(r, g, b):
         return min(r, b) - g
 
+    def green_dom(r, g, b):
+        return g - max(r, b)
+
     def is_exterior_bg(r, g, b):
         d = bg_dist(r, g, b)
+        if is_green_bg:
+            gd = green_dom(r, g, b)
+            if d < 95:
+                return True
+            if g > 130 and gd > 48:
+                return True
+            return False
         mag = mag_dom(r, g, b)
         if d < 88:
             return True
@@ -87,14 +100,18 @@ def process_sprite(name: str, src_path: str, out_size: int) -> Image.Image:
                     bg_mask[ny][nx] = True
                     q.append((nx, ny))
 
-    # 2. Clear enclosed interior magenta pockets (between legs, arms, twin-tails, wings, ribs)
+    # 2. Clear enclosed interior chroma pockets (between legs, arms, twin-tails, bowstring, wings, ribs)
     for y in range(h):
         for x in range(w):
             if not bg_mask[y][x]:
                 r, g, b = px[x, y]
-                mag = mag_dom(r, g, b)
-                if (r > 150 and b > 140 and mag > 72) or bg_dist(r, g, b) < 62:
-                    bg_mask[y][x] = True
+                if is_green_bg:
+                    if (g > 130 and green_dom(r, g, b) > 68) or bg_dist(r, g, b) < 70:
+                        bg_mask[y][x] = True
+                else:
+                    mag = mag_dom(r, g, b)
+                    if (r > 150 and b > 140 and mag > 72) or bg_dist(r, g, b) < 62:
+                        bg_mask[y][x] = True
 
     # 3. Build RGBA buffer + compute distance-2 boundary band for anti-alias despill
     out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
@@ -126,23 +143,29 @@ def process_sprite(name: str, src_path: str, out_size: int) -> Image.Image:
             r, g, b = px[x, y]
             a = 255
             if near_bg[y][x]:
-                mag = mag_dom(r, g, b)
-                if mag > 16:
-                    a = clamp(255 * (1.0 - (mag - 16) / 88.0), 0, 255)
-                    # Despill magenta contamination without touching warm orange/red or cobalt blue
-                    if r > g and b > g:
-                        cap = g + 22
-                        r = min(r, cap)
-                        b = min(b, cap)
-                # Remove faint purple-pink fringe from fire glow edge
-                elif name == "skeleton_mage" and b > g + 22 and r > 155 and b > 95:
-                    a = clamp(255 * (1.0 - (b - g - 22) / 55.0), 0, 255)
-                    b = min(b, g + 10)
-                # Also soften harsh magenta bleed onto dark outer ink pixels
-                elif b > g + 30 and r > g + 30 and max(r, b) < 185:
-                    avg = int((g + min(r, b) * 0.25) * 0.8)
-                    r = min(r, avg)
-                    b = min(b, avg)
+                if is_green_bg:
+                    gd = green_dom(r, g, b)
+                    if gd > 16:
+                        a = clamp(255 * (1.0 - (gd - 16) / 88.0), 0, 255)
+                        g = min(g, max(r, b) + 18)
+                else:
+                    mag = mag_dom(r, g, b)
+                    if mag > 16:
+                        a = clamp(255 * (1.0 - (mag - 16) / 88.0), 0, 255)
+                        # Despill magenta contamination without touching warm orange/red or cobalt blue
+                        if r > g and b > g:
+                            cap = g + 22
+                            r = min(r, cap)
+                            b = min(b, cap)
+                    # Remove faint purple-pink fringe from fire glow edge
+                    elif name == "skeleton_mage" and b > g + 22 and r > 155 and b > 95:
+                        a = clamp(255 * (1.0 - (b - g - 22) / 55.0), 0, 255)
+                        b = min(b, g + 10)
+                    # Also soften harsh magenta bleed onto dark outer ink pixels
+                    elif b > g + 30 and r > g + 30 and max(r, b) < 185:
+                        avg = int((g + min(r, b) * 0.25) * 0.8)
+                        r = min(r, avg)
+                        b = min(b, avg)
             opx[x, y] = (r, g, b, a)
 
     # 4. Connected-component denoise (remove stray detached specks < 65 pixels)
@@ -210,13 +233,15 @@ def main():
     for name, path, size in SPRITES:
         rendered.append((name, process_sprite(name, path, size)))
 
-    # Compose 3x2 dark stone QA preview sheet with foot baseline markers
-    cell = 340
-    sheet = Image.new("RGBA", (cell * 3, cell * 2), (29, 24, 20, 255))
+    # Compose 4x2 dark stone QA preview sheet with foot baseline markers
+    cell = 320
+    cols = 4
+    rows = (len(rendered) + cols - 1) // cols
+    sheet = Image.new("RGBA", (cell * cols, cell * rows), (29, 24, 20, 255))
     draw = ImageDraw.Draw(sheet)
     for idx, (name, img) in enumerate(rendered):
-        col = idx % 3
-        row = idx // 3
+        col = idx % cols
+        row = idx // cols
         ox = col * cell
         oy = row * cell
         # Checkerboard subtle dungeon stone backdrop to prove alpha transparency

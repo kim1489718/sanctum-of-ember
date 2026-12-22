@@ -124,9 +124,16 @@ export class GameEngine {
   private dashTimer = 0;
   private dashVx = 0;
   private dashVy = 0;
+  private pierceDashTimer = 0;
+  private pierceDashVx = 0;
+  private pierceDashVy = 0;
+  private pierceDashHitIds = new Set<string>();
+  private stepDustTimer = 0;
   private afterimageTimer = 0;
   private hitStopTimer = 0;
   private hitStopCooldown = 0;
+  private basicAtkCd = 0;
+  private attackAnimDuration = 0.34;
   private skill1Cd = 0;
   private skill2Cd = 0;
   private dashCd = 0;
@@ -163,10 +170,15 @@ export class GameEngine {
   private cutInSeq = 1;
   private fxSeq = 1;
 
-  constructor(canvas: HTMLCanvasElement, onHudUpdate: (state: HudState) => void) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    onHudUpdate: (state: HudState) => void,
+    initialCharacterId: CharacterId = 'aoi'
+  ) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d')!;
     this.onHudUpdate = onHudUpdate;
+    this.characterId = initialCharacterId;
 
     preloadSprites();
     this.initNewRun();
@@ -215,6 +227,10 @@ export class GameEngine {
     this.attackTargetId = null;
     this.pickupTargetId = null;
     this.shrineTargetId = null;
+    this.basicAtkCd = 0;
+    this.pierceDashTimer = 0;
+    this.pierceDashHitIds.clear();
+    this.stepDustTimer = 0;
     this.skill1Cd = 0;
     this.skill2Cd = 0;
     this.dashCd = 0;
@@ -392,10 +408,18 @@ export class GameEngine {
     this.emitHud();
   }
 
+  public triggerBasicAttack(): void {
+    sound.unlock();
+    if (this.playerDead) return;
+    const cfg = CHARACTERS[this.characterId];
+    const target = this.getSkillAimWorld(Math.max(4.5, cfg.basicAttack.engageRange + 1.5), true);
+    this.castBasicAttack(target.wx, target.wy);
+  }
+
   public triggerSkill1(): void {
     sound.unlock();
     if (this.playerDead) return;
-    const target = this.getSkillAimWorld(4.4);
+    const target = this.getSkillAimWorld(6.8, true);
     this.castSkill1(target.wx, target.wy);
   }
 
@@ -551,7 +575,7 @@ export class GameEngine {
     // Shift + Left-Click attacks immediately in place
     if (this.isShiftDown) {
       const world = screenToWorld(sx, sy, this.camWx, this.camWy, this.virtualW, this.virtualH);
-      this.castSkill1(world.wx, world.wy);
+      this.castBasicAttack(world.wx, world.wy);
       return;
     }
 
@@ -593,8 +617,9 @@ export class GameEngine {
       this.attackTargetId = mon.id;
       this.moveTarget = null;
       this.ripples.push({ wx: mon.wx, wy: mon.wy, age: 0, maxAge: 0.4, color: '#ff383c' });
-      if (dist2D(this.playerWx, this.playerWy, mon.wx, mon.wy) <= 2.25) {
-        this.castSkill1(mon.wx, mon.wy);
+      const engage = CHARACTERS[this.characterId].basicAttack.engageRange;
+      if (dist2D(this.playerWx, this.playerWy, mon.wx, mon.wy) <= engage + mon.radius) {
+        this.castBasicAttack(mon.wx, mon.wy);
       }
       return;
     }
@@ -703,8 +728,20 @@ export class GameEngine {
     const k = e.key.toLowerCase();
     if (k === '1') {
       e.preventDefault();
-      this.triggerSkill1();
+      this.switchCharacter('aoi');
     } else if (k === '2') {
+      e.preventDefault();
+      this.switchCharacter('edel');
+    } else if (k === '3') {
+      e.preventDefault();
+      this.switchCharacter('scarlet');
+    } else if (k === '4') {
+      e.preventDefault();
+      this.switchCharacter('sylvia');
+    } else if (k === 'e') {
+      e.preventDefault();
+      this.triggerSkill1();
+    } else if (k === 'r') {
       e.preventDefault();
       this.triggerSkill2();
     } else if (k === 'q') {
@@ -872,24 +909,26 @@ export class GameEngine {
   public triggerMobileAttack(): void {
     sound.unlock();
     if (this.playerDead) return;
-    const nearest = this.getNearestMonster(4.8);
+    const cfg = CHARACTERS[this.characterId];
+    const searchRange = Math.max(5.2, cfg.basicAttack.engageRange + 2.0);
+    const nearest = this.getNearestMonster(searchRange);
     if (nearest) {
       const d = dist2D(this.playerWx, this.playerWy, nearest.wx, nearest.wy);
       this.hoveredMonsterId = nearest.id;
-      if (d <= 2.55 + nearest.radius) {
-        this.castSkill1(nearest.wx, nearest.wy);
+      if (d <= cfg.basicAttack.engageRange + nearest.radius + 0.4) {
+        this.castBasicAttack(nearest.wx, nearest.wy);
       } else if (Math.hypot(this.joyX, this.joyY) <= 0.08) {
         this.attackTargetId = nearest.id;
         this.moveTarget = { wx: nearest.wx, wy: nearest.wy };
-        this.castSkill1(nearest.wx, nearest.wy);
+        this.castBasicAttack(nearest.wx, nearest.wy);
       } else {
-        this.castSkill1(nearest.wx, nearest.wy);
+        this.castBasicAttack(nearest.wx, nearest.wy);
       }
       return;
     }
-    this.castSkill1(
-      this.playerWx + Math.cos(this.playerFacing) * 2.2,
-      this.playerWy + Math.sin(this.playerFacing) * 2.2
+    this.castBasicAttack(
+      this.playerWx + Math.cos(this.playerFacing) * 3.0,
+      this.playerWy + Math.sin(this.playerFacing) * 3.0
     );
   }
 
@@ -980,6 +1019,7 @@ export class GameEngine {
 
   private spawnAfterimage(color: string, maxAge = 0.28): void {
     const pose = computeHeroinePose({
+      characterId: this.characterId,
       facing: this.playerFacing,
       isMoving: this.isMoving,
       moveTime: this.moveAnimTime,
@@ -999,6 +1039,7 @@ export class GameEngine {
       age: 0,
       maxAge,
       drawSize: pose.drawSize,
+      attackSwing: this.attackSwing,
     });
   }
 
@@ -1028,24 +1069,116 @@ export class GameEngine {
     }
   }
 
-  private castSkill1(tx: number, ty: number): void {
+  private applyBleed(m: Monster, duration: number, dpsScale = 0.42): void {
+    if (m.dead) return;
+    m.bleedTimer = Math.max(m.bleedTimer, duration);
+    m.bleedDps = Math.max(m.bleedDps, Math.max(9, Math.round(this.stats.atk * dpsScale)));
+    if (m.bleedTickTimer <= 0) m.bleedTickTimer = 0.5;
+  }
+
+  private castBasicAttack(tx: number, ty: number): void {
     const cfg = CHARACTERS[this.characterId];
-    if (this.skill1Cd > 0) return;
+    if (this.basicAtkCd > 0) return;
 
     const ang = Math.atan2(ty - this.playerWy, tx - this.playerWx);
     this.playerFacing = ang;
-    this.skill1Cd = cfg.skills.skill1.cooldown;
+    this.basicAtkCd = cfg.basicAttack.cooldown;
+    this.attackAnimDuration = cfg.attackMotion === 'bow' ? 0.3 : 0.34;
     this.attackSwing = 1.0;
     this.comboStep = (this.comboStep + 1) % 3;
 
-    // Spawn tinted sword-swing afterimage ghost
-    this.spawnAfterimage(cfg.palette.slashPrimary, 0.25);
+    // SYLVIA: Fast ranged blue energy arrow
+    if (this.characterId === 'sylvia') {
+      const sp = 15.8;
+      this.projectiles.push({
+        id: `pr_${this.fxSeq++}`,
+        fromPlayer: true,
+        kind: 'arrow',
+        wx: this.playerWx + Math.cos(ang) * 0.45,
+        wy: this.playerWy + Math.sin(ang) * 0.45,
+        vx: Math.cos(ang) * sp,
+        vy: Math.sin(ang) * sp,
+        radius: 0.36,
+        damage: Math.round(this.stats.atk * (0.94 + Math.random() * 0.18)),
+        color: cfg.palette.slashPrimary,
+        coreColor: cfg.palette.slashSpark,
+        life: 0,
+        maxLife: 0.65,
+        pierceLeft: 0,
+        hitMonsterIds: [],
+        critBonus: 0.08,
+        mpOnHit: 8,
+      });
+      this.spawnParticles(
+        this.playerWx + Math.cos(ang) * 0.6,
+        this.playerWy + Math.sin(ang) * 0.6,
+        32,
+        6,
+        cfg.palette.slashSpark,
+        'glow_spark',
+        0.9
+      );
+      sound.playBowShot(false);
+      return;
+    }
 
+    // SCARLET: Long-range linear piercing spear thrust
+    if (this.characterId === 'scarlet') {
+      const range = 3.75;
+      const halfWidth = 0.95;
+      this.spawnAfterimage(cfg.palette.slashPrimary, 0.22);
+      this.slashes.push({
+        id: `sl_${this.fxSeq++}`,
+        characterId: 'scarlet',
+        style: 'thrust',
+        wx: this.playerWx,
+        wy: this.playerWy,
+        angle: ang,
+        radius: range * 0.92,
+        arc: 0.4,
+        age: 0,
+        duration: 0.22,
+        comboStep: this.comboStep,
+      });
+
+      const dirX = Math.cos(ang);
+      const dirY = Math.sin(ang);
+      let hits = 0;
+      let anyCrit = false;
+      for (const m of this.monsters) {
+        if (m.dead) continue;
+        const rx = m.wx - this.playerWx;
+        const ry = m.wy - this.playerWy;
+        const proj = rx * dirX + ry * dirY;
+        const perp = Math.abs(rx * -dirY + ry * dirX);
+        if (proj >= -0.35 && proj <= range + m.radius && perp <= halfWidth + m.radius) {
+          const isCrit = Math.random() < this.stats.critRate + 0.06;
+          if (isCrit) anyCrit = true;
+          const mult = isCrit ? 1.85 : 1.0;
+          const dmg = Math.max(9, Math.round((this.stats.atk * (1.02 + Math.random() * 0.2) - m.def * 0.4) * mult));
+          this.damageMonster(m, dmg, isCrit, ang);
+          hits++;
+        }
+      }
+      if (hits > 0) {
+        this.mp = Math.min(this.stats.maxMp, this.mp + hits * 7);
+        if (this.stats.lifeOnHit > 0) {
+          this.hp = Math.min(this.stats.maxHp, this.hp + hits * this.stats.lifeOnHit);
+        }
+        this.triggerHitStop(anyCrit ? 0.048 : 0.036, anyCrit ? 8.8 : 4.8, ang);
+      }
+      sound.playSpearThrust(anyCrit);
+      return;
+    }
+
+    // AOI & EDEL: Wide crescent melee sword slash
+    this.spawnAfterimage(cfg.palette.slashPrimary, 0.24);
     const radius = 2.55;
-    const arc = Math.PI * 0.90;
+    const arc = Math.PI * 0.9;
     this.slashes.push({
       id: `sl_${this.fxSeq++}`,
       characterId: this.characterId,
+      style: 'crescent',
       wx: this.playerWx,
       wy: this.playerWy,
       angle: ang,
@@ -1056,7 +1189,6 @@ export class GameEngine {
       comboStep: this.comboStep,
     });
 
-    // Subtle forward lunge ghost particles
     this.spawnParticles(
       this.playerWx + Math.cos(ang) * 0.9,
       this.playerWy + Math.sin(ang) * 0.9,
@@ -1105,25 +1237,181 @@ export class GameEngine {
     sound.playSlash(anyCrit);
   }
 
+  private castSkill1(tx: number, ty: number): void {
+    const cfg = CHARACTERS[this.characterId];
+    if (this.skill1Cd > 0) return;
+    if (this.mp < cfg.skills.skill1.manaCost) {
+      this.lowManaFlash = 0.55;
+      this.pushToast('마나가 부족합니다! (기본 공격으로 회복 / [W] 마나 물약)', '#5ca2ff');
+      return;
+    }
+
+    const ang = Math.atan2(ty - this.playerWy, tx - this.playerWx);
+    this.playerFacing = ang;
+    this.mp -= cfg.skills.skill1.manaCost;
+    this.skill1Cd = cfg.skills.skill1.cooldown;
+    this.attackAnimDuration = 0.36;
+    this.attackSwing = 1.0;
+    this.comboStep = (this.comboStep + 1) % 3;
+    this.spawnAfterimage(cfg.palette.slashPrimary, 0.32);
+
+    if (this.characterId === 'aoi') {
+      // 청염 회전참: short forward hop + 360° dual-flame whirl + burn
+      const hop = moveWithSlide(this.map, this.playerWx, this.playerWy, Math.cos(ang) * 1.15, Math.sin(ang) * 1.15, 0.3);
+      this.playerWx = hop.wx;
+      this.playerWy = hop.wy;
+      const radius = 2.85;
+      this.slashes.push({
+        id: `sl_${this.fxSeq++}`,
+        characterId: 'aoi',
+        style: 'whirl',
+        wx: this.playerWx,
+        wy: this.playerWy,
+        angle: ang,
+        radius,
+        arc: Math.PI * 2,
+        age: 0,
+        duration: 0.34,
+        comboStep: 0,
+      });
+      this.spawnParticles(this.playerWx, this.playerWy, 22, 16, cfg.palette.slashPrimary, 'flame', 1.25);
+      this.spawnParticles(this.playerWx, this.playerWy, 22, 14, cfg.palette.slashSecondary, 'glow_spark', 1.3);
+      let anyCrit = false;
+      for (const m of this.monsters) {
+        if (m.dead) continue;
+        if (dist2D(this.playerWx, this.playerWy, m.wx, m.wy) <= radius + m.radius) {
+          const isCrit = Math.random() < this.stats.critRate + 0.12;
+          if (isCrit) anyCrit = true;
+          const dmg = Math.max(12, Math.round((this.stats.atk * 1.45 - m.def * 0.3) * (isCrit ? 1.75 : 1)));
+          this.damageMonster(m, dmg, isCrit, Math.atan2(m.wy - this.playerWy, m.wx - this.playerWx));
+          if (!m.dead) {
+            m.burnTimer = 3.0;
+            m.burnDps = Math.max(9, Math.round(this.stats.atk * 0.38));
+          }
+        }
+      }
+      this.triggerHitStop(0.044, 8.8, ang);
+      sound.playSlash(anyCrit);
+    } else if (this.characterId === 'edel') {
+      // 섬광 십자참: rapid forward step + X-cross twin flash slash (+25% crit)
+      const hop = moveWithSlide(this.map, this.playerWx, this.playerWy, Math.cos(ang) * 1.35, Math.sin(ang) * 1.35, 0.3);
+      this.playerWx = hop.wx;
+      this.playerWy = hop.wy;
+      const radius = 3.0;
+      this.slashes.push({
+        id: `sl_${this.fxSeq++}`,
+        characterId: 'edel',
+        style: 'cross',
+        wx: this.playerWx,
+        wy: this.playerWy,
+        angle: ang,
+        radius,
+        arc: Math.PI * 0.75,
+        age: 0,
+        duration: 0.3,
+        comboStep: 0,
+      });
+      this.spawnParticles(this.playerWx + Math.cos(ang) * 1.1, this.playerWy + Math.sin(ang) * 1.1, 28, 16, cfg.palette.slashSpark, 'glow_spark', 1.35);
+      let anyCrit = false;
+      for (const m of this.monsters) {
+        if (m.dead) continue;
+        const d = dist2D(this.playerWx, this.playerWy, m.wx, m.wy);
+        if (d <= radius + m.radius) {
+          const toMon = Math.atan2(m.wy - this.playerWy, m.wx - this.playerWx);
+          if (d <= 1.35 || Math.abs(angleDiff(ang, toMon)) <= 0.85) {
+            const isCrit = Math.random() < this.stats.critRate + 0.25;
+            if (isCrit) anyCrit = true;
+            const dmg = Math.max(14, Math.round((this.stats.atk * 1.55 - m.def * 0.28) * (isCrit ? 1.88 : 1)));
+            this.damageMonster(m, dmg, isCrit, ang);
+          }
+        }
+      }
+      this.triggerHitStop(anyCrit ? 0.05 : 0.04, 9.5, ang);
+      sound.playSlash(anyCrit);
+    } else if (this.characterId === 'scarlet') {
+      // 진홍 돌진창: high-speed forward piercing lance dash + bleed along corridor
+      this.pierceDashTimer = 0.22;
+      this.pierceDashVx = Math.cos(ang) * 17.5;
+      this.pierceDashVy = Math.sin(ang) * 17.5;
+      this.pierceDashHitIds.clear();
+      this.afterimageTimer = 0;
+      this.slashes.push({
+        id: `sl_${this.fxSeq++}`,
+        characterId: 'scarlet',
+        style: 'thrust',
+        wx: this.playerWx,
+        wy: this.playerWy,
+        angle: ang,
+        radius: 3.9,
+        arc: 0.45,
+        age: 0,
+        duration: 0.28,
+        comboStep: 0,
+      });
+      this.spawnParticles(this.playerWx, this.playerWy, 24, 14, cfg.palette.slashPrimary, 'glow_spark', 1.35);
+      sound.playSpearThrust(true);
+    } else {
+      // 실비아 창공 5연발 사격: 5 piercing blue energy arrows in a 44° fan
+      const sp = 16.5;
+      const spread = [-0.38, -0.19, 0, 0.19, 0.38];
+      for (const delta of spread) {
+        const a = ang + delta;
+        this.projectiles.push({
+          id: `pr_${this.fxSeq++}`,
+          fromPlayer: true,
+          kind: 'pierce_arrow',
+          wx: this.playerWx + Math.cos(a) * 0.5,
+          wy: this.playerWy + Math.sin(a) * 0.5,
+          vx: Math.cos(a) * sp,
+          vy: Math.sin(a) * sp,
+          radius: 0.4,
+          damage: Math.round(this.stats.atk * 1.18),
+          color: cfg.palette.slashPrimary,
+          coreColor: cfg.palette.slashSpark,
+          life: 0,
+          maxLife: 0.72,
+          pierceLeft: 99,
+          hitMonsterIds: [],
+          critBonus: 0.12,
+          mpOnHit: 2,
+        });
+      }
+      this.spawnParticles(
+        this.playerWx + Math.cos(ang) * 0.7,
+        this.playerWy + Math.sin(ang) * 0.7,
+        32,
+        14,
+        cfg.palette.slashSpark,
+        'glow_spark',
+        1.25
+      );
+      this.screenShake = Math.max(this.screenShake, 5.5);
+      sound.playBowShot(true);
+    }
+    this.emitHud();
+  }
+
   private castSkill2(tx: number, ty: number): void {
     const cfg = CHARACTERS[this.characterId];
     if (this.skill2Cd > 0) return;
     if (this.mp < cfg.skills.skill2.manaCost) {
       this.lowManaFlash = 0.65;
-      this.pushToast('마나가 부족합니다! (근접 베기로 회복 / [W] 마나 물약)', '#5ca2ff');
+      this.pushToast('마나가 부족합니다! (기본 공격으로 회복 / [W] 마나 물약)', '#5ca2ff');
       return;
     }
 
     const dx = tx - this.playerWx;
     const dy = ty - this.playerWy;
     const d = Math.hypot(dx, dy);
-    const maxCastRange = 6.2;
+    const maxCastRange = this.characterId === 'sylvia' ? 7.8 : 6.2;
     const cx = d > maxCastRange ? this.playerWx + (dx / d) * maxCastRange : tx;
     const cy = d > maxCastRange ? this.playerWy + (dy / d) * maxCastRange : ty;
 
     this.playerFacing = Math.atan2(cy - this.playerWy, cx - this.playerWx);
     this.mp -= cfg.skills.skill2.manaCost;
     this.skill2Cd = cfg.skills.skill2.cooldown;
+    this.attackAnimDuration = 0.36;
+    this.attackSwing = 1.0;
 
     this.cutIn = {
       characterId: this.characterId,
@@ -1134,18 +1422,20 @@ export class GameEngine {
     this.cutInTimer = 0.72;
     this.spawnAfterimage(cfg.palette.slashSpark, 0.35);
 
+    const isSylvia = this.characterId === 'sylvia';
+    const isScarlet = this.characterId === 'scarlet';
     this.aoes.push({
       id: `aoe_${this.fxSeq++}`,
       characterId: this.characterId,
       wx: cx,
       wy: cy,
-      radius: this.characterId === 'edel' ? 2.75 : 2.65,
+      radius: isSylvia ? 3.15 : isScarlet ? 2.95 : this.characterId === 'edel' ? 2.75 : 2.65,
       age: 0,
-      duration: 1.35,
+      duration: isSylvia ? 1.75 : 1.38,
       hitsTriggered: 0,
-      maxHits: 3,
+      maxHits: isSylvia ? 4 : 3,
       nextHitAt: 0.08,
-      damagePerHit: Math.round(this.stats.atk * 1.18),
+      damagePerHit: Math.round(this.stats.atk * (isSylvia ? 1.08 : isScarlet ? 1.24 : 1.18)),
     });
 
     sound.playAoeCast();
@@ -1317,6 +1607,7 @@ export class GameEngine {
     this.simTime += dt;
 
     // Timers (always tick even during hit-stop)
+    this.basicAtkCd = Math.max(0, this.basicAtkCd - dt);
     this.skill1Cd = Math.max(0, this.skill1Cd - dt);
     this.skill2Cd = Math.max(0, this.skill2Cd - dt);
     this.dashCd = Math.max(0, this.dashCd - dt);
@@ -1334,7 +1625,7 @@ export class GameEngine {
 
     this.hitFlash = Math.max(0, this.hitFlash - dt);
     if (this.attackSwing > 0) {
-      this.attackSwing = Math.max(0, this.attackSwing - dt * 5.2);
+      this.attackSwing = Math.max(0, this.attackSwing - dt / Math.max(0.18, this.attackAnimDuration));
     }
     if (this.cutInTimer > 0) {
       this.cutInTimer -= dt;
@@ -1418,6 +1709,25 @@ export class GameEngine {
     }
   }
 
+  private spawnFootDust(wx: number, wy: number, count = 2): void {
+    for (let i = 0; i < count; i++) {
+      this.particles.push({
+        wx: wx + (Math.random() - 0.5) * 0.24,
+        wy: wy + (Math.random() - 0.5) * 0.24,
+        z: 3 + Math.random() * 4,
+        vx: (Math.random() - 0.5) * 0.9,
+        vy: (Math.random() - 0.5) * 0.9,
+        vz: 16 + Math.random() * 20,
+        size: 6 + Math.random() * 5,
+        color: '#a38d72',
+        age: 0,
+        maxAge: 0.34 + Math.random() * 0.18,
+        gravity: 35,
+        kind: 'dust',
+      });
+    }
+  }
+
   private updatePlayerMovement(dt: number): void {
     if (this.playerDead) {
       this.isMoving = false;
@@ -1434,6 +1744,39 @@ export class GameEngine {
       this.playerKnockVy *= damp;
     }
 
+    // Scarlet Skill 1 piercing lance charge dash
+    if (this.pierceDashTimer > 0) {
+      this.pierceDashTimer -= dt;
+      this.afterimageTimer -= dt;
+      const res = moveWithSlide(this.map, this.playerWx, this.playerWy, this.pierceDashVx * dt, this.pierceDashVy * dt, 0.3);
+      this.playerWx = res.wx;
+      this.playerWy = res.wy;
+      this.isMoving = true;
+      this.moveAnimTime += dt * 1.8;
+      if (this.afterimageTimer <= 0) {
+        this.afterimageTimer = 0.032;
+        this.spawnAfterimage('#e02828', 0.28);
+        this.spawnFootDust(this.playerWx, this.playerWy, 2);
+      }
+      const dashAng = Math.atan2(this.pierceDashVy, this.pierceDashVx);
+      let hitNew = false;
+      for (const m of this.monsters) {
+        if (m.dead || this.pierceDashHitIds.has(m.id)) continue;
+        if (dist2D(this.playerWx, this.playerWy, m.wx, m.wy) <= 1.35 + m.radius) {
+          this.pierceDashHitIds.add(m.id);
+          const isCrit = Math.random() < this.stats.critRate + 0.14;
+          const dmg = Math.max(14, Math.round((this.stats.atk * 1.55 - m.def * 0.3) * (isCrit ? 1.8 : 1)));
+          this.damageMonster(m, dmg, isCrit, dashAng);
+          this.applyBleed(m, 3.5, 0.42);
+          hitNew = true;
+        }
+      }
+      if (hitNew) {
+        this.triggerHitStop(0.038, 7.6, dashAng);
+      }
+      return;
+    }
+
     if (this.dashTimer > 0) {
       this.dashTimer -= dt;
       this.afterimageTimer -= dt;
@@ -1446,9 +1789,18 @@ export class GameEngine {
         this.afterimageTimer = 0.036;
         const pal = CHARACTERS[this.characterId].palette;
         this.spawnAfterimage(pal.slashPrimary, 0.28);
+        this.spawnFootDust(this.playerWx, this.playerWy, 1);
       }
       return;
     }
+
+    const tickDust = () => {
+      this.stepDustTimer -= dt;
+      if (this.stepDustTimer <= 0) {
+        this.stepDustTimer = 0.18;
+        this.spawnFootDust(this.playerWx, this.playerWy, 2);
+      }
+    };
 
     // Handle active pickup target
     if (this.pickupTargetId) {
@@ -1479,17 +1831,18 @@ export class GameEngine {
       }
     }
 
-    // Handle monster chase & auto-slash
+    // Handle monster chase & auto basic-attack using character engageRange
     if (this.attackTargetId) {
       const mon = this.monsters.find((m) => m.id === this.attackTargetId && !m.dead);
       if (!mon) {
         this.attackTargetId = null;
       } else {
+        const engage = CHARACTERS[this.characterId].basicAttack.engageRange;
         const d = dist2D(this.playerWx, this.playerWy, mon.wx, mon.wy);
-        if (d <= 2.1) {
+        if (d <= engage + mon.radius) {
           this.isMoving = false;
           this.moveTarget = null;
-          this.castSkill1(mon.wx, mon.wy);
+          this.castBasicAttack(mon.wx, mon.wy);
           return;
         }
         this.moveTarget = { wx: mon.wx, wy: mon.wy };
@@ -1509,6 +1862,7 @@ export class GameEngine {
       this.playerWy = res.wy;
       this.isMoving = true;
       this.moveAnimTime += dt * Math.max(0.75, Math.min(1.15, joyMag));
+      tickDust();
       return;
     }
 
@@ -1527,6 +1881,7 @@ export class GameEngine {
         this.playerWy = res.wy;
         this.isMoving = true;
         this.moveAnimTime += dt;
+        tickDust();
       }
     } else {
       this.isMoving = false;
@@ -1556,7 +1911,7 @@ export class GameEngine {
         m.knockVy *= damp;
       }
 
-      // Burn DoT from AoE
+      // Burn DoT from Aoi/Edel AoE
       if (m.burnTimer > 0) {
         m.burnTimer -= dt;
         m.burnTickTimer -= dt;
@@ -1570,6 +1925,27 @@ export class GameEngine {
             continue;
           }
         }
+      }
+
+      // Bleed DoT from Scarlet's piercing dash & spear tempest
+      if (m.bleedTimer > 0) {
+        m.bleedTimer -= dt;
+        m.bleedTickTimer -= dt;
+        if (m.bleedTickTimer <= 0) {
+          m.bleedTickTimer = 0.55;
+          const blDmg = Math.max(5, Math.round(m.bleedDps * 0.55));
+          m.hp -= blDmg;
+          this.addFloatingText(m.wx, m.wy, 62, `${blDmg}`, '#ff4d4f', 12);
+          this.spawnParticles(m.wx, m.wy, 28, 3, '#c91f24', 'blood', 0.6);
+          if (m.hp <= 0) {
+            this.killMonster(m);
+            continue;
+          }
+        }
+      }
+
+      if (m.slowTimer > 0) {
+        m.slowTimer = Math.max(0, m.slowTimer - dt);
       }
 
       if (this.playerDead) continue;
@@ -1613,11 +1989,20 @@ export class GameEngine {
             m.attackTimer = m.attackCooldown;
           }
         } else {
-          const speed = m.speed * dt;
+          const slowMult = m.slowTimer > 0 ? 0.55 : 1.0;
+          const speed = m.speed * slowMult * dt;
           const res = moveWithSlide(this.map, m.wx, m.wy, Math.cos(ang) * speed, Math.sin(ang) * speed, m.radius);
           m.wx = res.wx;
           m.wy = res.wy;
           m.isMoving = true;
+
+          if (dist2D(m.wx, m.wy, this.camWx, this.camWy) < 12) {
+            m.stepDustTimer = (m.stepDustTimer ?? 0) - dt;
+            if (m.stepDustTimer <= 0) {
+              m.stepDustTimer = 0.28 + Math.random() * 0.1;
+              this.spawnFootDust(m.wx, m.wy, 1);
+            }
+          }
         }
 
         // Soft separation from other alive monsters
@@ -1641,7 +2026,7 @@ export class GameEngine {
   }
 
   private damagePlayer(rawAtk: number, fromWx?: number, fromWy?: number): void {
-    if (this.playerDead || this.dashTimer > 0) return;
+    if (this.playerDead || this.dashTimer > 0 || this.pierceDashTimer > 0) return;
     const dmg = Math.max(4, Math.round(rawAtk - this.stats.def * 0.55 + (Math.random() - 0.5) * 4));
     this.hp = Math.max(0, this.hp - dmg);
     this.hitFlash = 0.18;
@@ -1677,21 +2062,30 @@ export class GameEngine {
       aoe.age += dt;
       if (aoe.hitsTriggered < aoe.maxHits && aoe.age >= aoe.nextHitAt) {
         aoe.hitsTriggered++;
-        aoe.nextHitAt += 0.36;
-        sound.playAoeBlast();
+        aoe.nextHitAt += aoe.characterId === 'sylvia' ? 0.34 : 0.36;
+        if (aoe.characterId === 'sylvia') {
+          sound.playThunderStrike();
+        } else {
+          sound.playAoeBlast();
+        }
         const pal = CHARACTERS[aoe.characterId].palette;
 
-        // Cracked molten/arcane ground fissure decal on every AoE eruption
+        // Cracked molten/arcane/lightning ground fissure decal on every AoE eruption
         this.spawnGroundCrack(
           aoe.wx,
           aoe.wy,
           aoe.radius * 0.78,
           pal.slashPrimary,
-          aoe.characterId === 'aoi' ? '#ffe082' : '#d8fbff',
+          aoe.characterId === 'aoi' ? '#ffe082' : aoe.characterId === 'scarlet' ? '#ffd280' : '#d8fbff',
           2.6
         );
-        this.spawnParticles(aoe.wx, aoe.wy, 18, 16, pal.slashPrimary, 'flame', 1.45);
-        this.spawnParticles(aoe.wx, aoe.wy, 22, 18, pal.slashSpark, 'glow_spark', 1.5);
+        if (aoe.characterId === 'sylvia') {
+          this.spawnParticles(aoe.wx, aoe.wy, 28, 12, '#26c2f0', 'lightning', 1.4);
+          this.spawnParticles(aoe.wx, aoe.wy, 22, 18, '#a8f2ff', 'glow_spark', 1.55);
+        } else {
+          this.spawnParticles(aoe.wx, aoe.wy, 18, 16, pal.slashPrimary, 'flame', 1.45);
+          this.spawnParticles(aoe.wx, aoe.wy, 22, 18, pal.slashSpark, 'glow_spark', 1.5);
+        }
         this.particles.push({
           wx: aoe.wx,
           wy: aoe.wy,
@@ -1720,8 +2114,14 @@ export class GameEngine {
             this.damageMonster(m, dmg, isCrit, pushAng);
             aoeHitAny = true;
             if (!m.dead) {
-              m.burnTimer = 3.0;
-              m.burnDps = Math.max(8, Math.round(this.stats.atk * 0.38));
+              if (aoe.characterId === 'scarlet') {
+                this.applyBleed(m, 4.5, 0.45);
+              } else if (aoe.characterId === 'sylvia') {
+                m.slowTimer = Math.max(m.slowTimer, 2.5);
+              } else {
+                m.burnTimer = 3.0;
+                m.burnDps = Math.max(8, Math.round(this.stats.atk * 0.38));
+              }
             }
           }
         }
@@ -1741,7 +2141,32 @@ export class GameEngine {
         this.spawnParticles(pr.wx, pr.wy, 24, 6, pr.color, 'ember', 0.7);
         continue;
       }
-      if (!pr.fromPlayer && dist2D(pr.wx, pr.wy, this.playerWx, this.playerWy) <= pr.radius + 0.35) {
+      if (pr.fromPlayer) {
+        const hitSet = pr.hitMonsterIds ?? (pr.hitMonsterIds = []);
+        for (const m of this.monsters) {
+          if (m.dead || hitSet.includes(m.id)) continue;
+          if (dist2D(pr.wx, pr.wy, m.wx, m.wy) <= pr.radius + m.radius + 0.18) {
+            hitSet.push(m.id);
+            const ang = Math.atan2(pr.vy, pr.vx);
+            const isCrit = Math.random() < this.stats.critRate + (pr.critBonus ?? 0);
+            const dmg = Math.max(8, Math.round((pr.damage - m.def * 0.32) * (isCrit ? 1.82 : 1.0)));
+            this.damageMonster(m, dmg, isCrit, ang);
+            if (pr.mpOnHit) {
+              this.mp = Math.min(this.stats.maxMp, this.mp + pr.mpOnHit);
+            }
+            if (this.stats.lifeOnHit > 0) {
+              this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.lifeOnHit);
+            }
+            if (pr.pierceLeft && pr.pierceLeft > 0) {
+              pr.pierceLeft--;
+              this.spawnParticles(m.wx, m.wy, 30, 5, pr.coreColor, 'glow_spark', 0.9);
+            } else {
+              pr.life = pr.maxLife;
+              break;
+            }
+          }
+        }
+      } else if (dist2D(pr.wx, pr.wy, this.playerWx, this.playerWy) <= pr.radius + 0.35) {
         this.damagePlayer(pr.damage, pr.wx, pr.wy);
         pr.life = pr.maxLife;
       }
@@ -2032,6 +2457,8 @@ export class GameEngine {
       gold: this.gold,
       kills: this.kills,
       stats: { ...this.stats },
+      basicAtkCd: this.basicAtkCd,
+      basicAtkMaxCd: cfg.basicAttack.cooldown,
       skill1Cd: this.skill1Cd,
       skill1MaxCd: cfg.skills.skill1.cooldown,
       skill2Cd: this.skill2Cd,

@@ -1,4 +1,4 @@
-export type CharacterId = 'aoi' | 'edel';
+export type CharacterId = 'aoi' | 'edel' | 'scarlet' | 'sylvia';
 
 export type Rarity = 'normal' | 'magic' | 'rare' | 'unique';
 
@@ -106,7 +106,11 @@ export interface Monster {
   burnTimer: number;
   burnTickTimer: number;
   burnDps: number;
+  bleedTimer: number;
+  bleedTickTimer: number;
+  bleedDps: number;
   slowTimer: number;
+  stepDustTimer?: number;
   animTime: number;
   dead: boolean;
   deathTimer: number;
@@ -120,6 +124,7 @@ export interface Monster {
 export interface Projectile {
   id: string;
   fromPlayer: boolean;
+  kind?: 'orb' | 'arrow' | 'pierce_arrow';
   wx: number;
   wy: number;
   vx: number;
@@ -130,11 +135,16 @@ export interface Projectile {
   coreColor: string;
   life: number;
   maxLife: number;
+  pierceLeft?: number;
+  hitMonsterIds?: string[];
+  critBonus?: number;
+  mpOnHit?: number;
 }
 
 export interface SlashVfx {
   id: string;
   characterId: CharacterId;
+  style?: 'crescent' | 'cross' | 'thrust' | 'whirl';
   wx: number;
   wy: number;
   angle: number;
@@ -172,6 +182,7 @@ export interface Afterimage {
   age: number;
   maxAge: number;
   drawSize: number;
+  attackSwing?: number;
 }
 
 export interface GroundCrack {
@@ -209,7 +220,18 @@ export interface Particle {
   age: number;
   maxAge: number;
   gravity: number;
-  kind: 'ember' | 'spark' | 'bone' | 'ring' | 'blood' | 'coin' | 'flame' | 'glow_spark' | 'shockring';
+  kind:
+    | 'ember'
+    | 'spark'
+    | 'bone'
+    | 'ring'
+    | 'blood'
+    | 'coin'
+    | 'flame'
+    | 'glow_spark'
+    | 'shockring'
+    | 'dust'
+    | 'lightning';
 }
 
 export interface FloatingText {
@@ -266,6 +288,13 @@ export interface CharacterPalette {
   slashSpark: string;
 }
 
+export interface CharacterBasicAttackInfo {
+  name: string;
+  shortDesc: string;
+  cooldown: number;
+  engageRange: number;
+}
+
 export interface CharacterSkillInfo {
   id: 'skill1' | 'skill2';
   hotkey: string;
@@ -280,6 +309,9 @@ export interface CharacterConfig {
   name: string;
   title: string;
   enName: string;
+  weaponName: string;
+  combatRole: string;
+  attackMotion: 'sword' | 'spear' | 'bow';
   portraitUrl: string;
   cutinUrl: string;
   fullUrl: string;
@@ -292,6 +324,7 @@ export interface CharacterConfig {
     critRate: number;
     moveSpeed: number;
   };
+  basicAttack: CharacterBasicAttackInfo;
   skills: {
     skill1: CharacterSkillInfo;
     skill2: CharacterSkillInfo;
@@ -352,6 +385,8 @@ export interface HudState {
   gold: number;
   kills: number;
   stats: ComputedStats;
+  basicAtkCd: number;
+  basicAtkMaxCd: number;
   skill1Cd: number;
   skill1MaxCd: number;
   skill2Cd: number;

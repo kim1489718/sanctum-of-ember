@@ -1,4 +1,4 @@
-import { CHARACTERS } from '../game/characters';
+import { CHARACTERS, CHARACTER_ORDER } from '../game/characters';
 import type { CharacterId, HudState } from '../types/game';
 
 interface DiabloBottomHudProps {
@@ -21,9 +21,6 @@ export function DiabloBottomHud({
   onSwitchCharacter,
 }: DiabloBottomHudProps) {
   const cfg = CHARACTERS[hud.characterId];
-  const otherId: CharacterId = hud.characterId === 'aoi' ? 'edel' : 'aoi';
-  const otherCfg = CHARACTERS[otherId];
-
   const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
   const mpPct = Math.max(0, Math.min(100, (hud.mp / Math.max(1, hud.maxMp)) * 100));
   const xpPct = Math.max(0, Math.min(100, (hud.xp / Math.max(1, hud.xpToNext)) * 100));
@@ -57,61 +54,100 @@ export function DiabloBottomHud({
         </div>
 
         <div className="hud-center-content">
-          {/* Portrait & Character Switcher */}
+          {/* Active Portrait & 4-Heroine Quick-Switch Strip */}
           <div id="hud-portrait-card" className="portrait-card">
-            <div className={`portrait-frame ${hud.characterId === 'aoi' ? 'ring-aoi' : 'ring-edel'}`}>
+            <div className={`portrait-frame ring-${hud.characterId}`}>
               <img src={cfg.portraitUrl} alt={cfg.name} className="portrait-img" draggable={false} />
               <span className="portrait-level">LV.{hud.level}</span>
             </div>
             <div className="portrait-info">
-              <div className="portrait-name">{cfg.name}</div>
+              <div className="portrait-name-row">
+                <span className="portrait-name">{cfg.name}</span>
+                <button
+                  id="btn-switch-character"
+                  type="button"
+                  className="cycle-char-btn"
+                  onClick={() => onSwitchCharacter()}
+                  title="다음 캐릭터로 교대 [C]"
+                >
+                  교대<span className="label-desktop"> [C]</span>
+                </button>
+              </div>
               <div className="portrait-title">{cfg.title}</div>
-              <button
-                id="btn-switch-character"
-                type="button"
-                className="switch-char-btn"
-                onClick={() => onSwitchCharacter(otherId)}
-                title={`${otherCfg.name}(으)로 캐릭터 교체 [C]`}
-              >
-                <img src={otherCfg.portraitUrl} alt="" className="switch-thumb" />
-                <span>{otherCfg.name} 교체<span className="label-desktop"> [C]</span></span>
-              </button>
+              <div className="party-switch-strip" role="group" aria-label="4인 캐릭터 즉시 교대">
+                {CHARACTER_ORDER.map((id, idx) => {
+                  const c = CHARACTERS[id];
+                  const isActive = id === hud.characterId;
+                  return (
+                    <button
+                      key={id}
+                      id={`btn-switch-${id}`}
+                      type="button"
+                      className={`party-thumb-btn ring-${id} ${isActive ? 'active' : ''}`}
+                      onClick={() => onSwitchCharacter(id)}
+                      title={`${c.name} · ${c.title} [${idx + 1}]`}
+                    >
+                      <img src={c.portraitUrl} alt={c.name} draggable={false} />
+                      <span className="party-key">{idx + 1}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
           <div className="hud-divider" />
 
-          {/* Active Skills */}
+          {/* Active Skills: E (Skill 1) & R / Right-Click (Skill 2 Ultimate) */}
           <div className="skills-cluster">
             <button
               id="skill-btn-1"
               type="button"
-              className="skill-slot"
+              className={`skill-slot ${hud.mp < cfg.skills.skill1.manaCost ? 'no-mana' : ''}`}
               onClick={onSkill1}
-              title={`${cfg.skills.skill1.name}: ${cfg.skills.skill1.shortDesc}`}
+              title={`${cfg.skills.skill1.name} (MP ${cfg.skills.skill1.manaCost}): ${cfg.skills.skill1.shortDesc}`}
             >
               <svg viewBox="0 0 48 48" className="skill-svg" aria-hidden="true">
                 <defs>
-                  <linearGradient id="slashGrad" x1="0" y1="1" x2="1" y2="0">
+                  <linearGradient id={`s1Grad_${hud.characterId}`} x1="0" y1="1" x2="1" y2="0">
                     <stop offset="0%" stopColor={cfg.palette.slashSecondary} />
                     <stop offset="60%" stopColor={cfg.palette.slashPrimary} />
                     <stop offset="100%" stopColor="#fff7e0" />
                   </linearGradient>
                 </defs>
                 <rect width="48" height="48" rx="4" fill="#18120e" />
-                <path
-                  d="M9 37C12 20 26 9 41 10C31 16 21 25 18 39L9 37Z"
-                  fill="url(#slashGrad)"
-                  stroke="#0d0907"
-                  strokeWidth="2"
-                />
-                <path d="M12 35L35 12" stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round" />
+                {cfg.attackMotion === 'spear' ? (
+                  <>
+                    <path d="M9 39L39 9" stroke={`url(#s1Grad_${hud.characterId})`} strokeWidth="4.2" strokeLinecap="round" />
+                    <polygon points="41,7 30,11 37,18" fill="#fff7e0" />
+                    <path d="M18 18L30 30" stroke={cfg.palette.accent} strokeWidth="2.4" strokeLinecap="round" />
+                  </>
+                ) : cfg.attackMotion === 'bow' ? (
+                  <>
+                    <path d="M11 36L36 12" stroke={cfg.palette.slashPrimary} strokeWidth="2.2" strokeLinecap="round" />
+                    <path d="M12 28L38 18" stroke={cfg.palette.slashSpark} strokeWidth="2.4" strokeLinecap="round" />
+                    <path d="M17 39L32 10" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" />
+                    <path d="M10 19L39 29" stroke={cfg.palette.slashSecondary} strokeWidth="2" strokeLinecap="round" />
+                  </>
+                ) : (
+                  <>
+                    <path
+                      d="M9 37C12 20 26 9 41 10C31 16 21 25 18 39L9 37Z"
+                      fill={`url(#s1Grad_${hud.characterId})`}
+                      stroke="#0d0907"
+                      strokeWidth="2"
+                    />
+                    <path d="M12 35L35 12" stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round" />
+                  </>
+                )}
               </svg>
-              <span className="skill-hotkey">1</span>
+              <span className="skill-hotkey">{cfg.skills.skill1.hotkey}</span>
+              <span className="skill-mp-tag">{cfg.skills.skill1.manaCost} MP</span>
               <span className="skill-caption">{cfg.skills.skill1.name}</span>
-              {s1CdPct > 0 && (
+              {hud.skill1Cd > 0 && (
                 <div className="skill-cd-overlay">
                   <div className="skill-cd-fill" style={{ height: `${s1CdPct}%` }} />
+                  <span className="skill-cd-text">{hud.skill1Cd.toFixed(1)}</span>
                 </div>
               )}
             </button>
@@ -130,7 +166,7 @@ export function DiabloBottomHud({
                   points="24,8 37,31 11,31"
                   stroke={cfg.palette.slashSpark}
                   strokeWidth="2"
-                  fill="rgba(255,123,0,0.22)"
+                  fill="rgba(255,123,0,0.18)"
                 />
                 <polygon
                   points="24,40 37,17 11,17"
@@ -140,7 +176,7 @@ export function DiabloBottomHud({
                 />
                 <circle cx="24" cy="24" r="4.5" fill="#fff2cc" />
               </svg>
-              <span className="skill-hotkey">2</span>
+              <span className="skill-hotkey">{cfg.skills.skill2.hotkey}</span>
               <span className="skill-mp-tag">{cfg.skills.skill2.manaCost} MP</span>
               <span className="skill-caption">{cfg.skills.skill2.name}</span>
               {hud.skill2Cd > 0 && (

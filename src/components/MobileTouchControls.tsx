@@ -6,6 +6,7 @@ interface MobileTouchControlsProps {
   hud: HudState;
   onMoveVector: (nx: number, ny: number) => void;
   onAttack: () => void;
+  onSkill1: () => void;
   onSkill2: () => void;
   onDash: () => void;
   onPickup: () => void;
@@ -17,6 +18,7 @@ export function MobileTouchControls({
   hud,
   onMoveVector,
   onAttack,
+  onSkill1,
   onSkill2,
   onDash,
   onPickup,
@@ -99,6 +101,8 @@ export function MobileTouchControls({
     clearAttackHold();
   };
 
+  const s1NoMana = hud.mp < cfg.skills.skill1.manaCost;
+  const s1CdPct = hud.skill1MaxCd > 0 ? Math.min(100, (hud.skill1Cd / hud.skill1MaxCd) * 100) : 0;
   const s2NoMana = hud.mp < cfg.skills.skill2.manaCost;
   const s2CdPct = hud.skill2MaxCd > 0 ? Math.min(100, (hud.skill2Cd / hud.skill2MaxCd) * 100) : 0;
   const dashCdPct = hud.dashMaxCd > 0 ? Math.min(100, (hud.dashCd / hud.dashMaxCd) * 100) : 0;
@@ -130,7 +134,7 @@ export function MobileTouchControls({
         />
       </div>
 
-      {/* Right Radial Action Pad */}
+      {/* Right 5-Button Radial Action Pad */}
       <div id="mobile-action-pad" className="mobile-action-pad">
         {/* Smart Loot / Shrine Button */}
         <button
@@ -146,6 +150,37 @@ export function MobileTouchControls({
           <span className="m-btn-label">줍기</span>
           {hud.nearbyLootCount > 0 && (
             <span className="m-loot-badge">{hud.nearbyLootCount}</span>
+          )}
+        </button>
+
+        {/* Skill 1 (E) Button */}
+        <button
+          id="mobile-btn-skill1"
+          type="button"
+          className={`m-action-btn m-btn-skill1 ${s1NoMana ? 'no-mana' : ''}`}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            lastPointerTsRef.current = Date.now();
+            onSkill1();
+          }}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (Date.now() - lastPointerTsRef.current > 350) {
+              onSkill1();
+            }
+          }}
+        >
+          {hud.skill1Cd > 0 ? (
+            <div className="m-cd-overlay solid">
+              <div className="m-cd-fill" style={{ height: `${s1CdPct}%` }} />
+              <span className="m-cd-text">{hud.skill1Cd.toFixed(1)}</span>
+            </div>
+          ) : (
+            <>
+              <span className="m-btn-sub">{cfg.skills.skill1.manaCost} MP</span>
+              <span className="m-btn-label">스킬1</span>
+            </>
           )}
         </button>
 
@@ -167,16 +202,17 @@ export function MobileTouchControls({
             }
           }}
         >
-          <span className="m-btn-label">회피</span>
-          {hud.dashCd > 0 && (
-            <div className="m-cd-overlay">
+          {hud.dashCd > 0 ? (
+            <div className="m-cd-overlay solid">
               <div className="m-cd-fill" style={{ height: `${dashCdPct}%` }} />
               <span className="m-cd-text">{hud.dashCd.toFixed(1)}</span>
             </div>
+          ) : (
+            <span className="m-btn-label">회피</span>
           )}
         </button>
 
-        {/* AoE Skill 2 Button */}
+        {/* Ultimate Skill 2 (R) Button */}
         <button
           id="mobile-btn-skill2"
           type="button"
@@ -194,17 +230,20 @@ export function MobileTouchControls({
             }
           }}
         >
-          <span className="m-btn-sub">{cfg.skills.skill2.manaCost} MP</span>
-          <span className="m-btn-label">마법</span>
-          {hud.skill2Cd > 0 && (
-            <div className="m-cd-overlay">
+          {hud.skill2Cd > 0 ? (
+            <div className="m-cd-overlay solid">
               <div className="m-cd-fill" style={{ height: `${s2CdPct}%` }} />
               <span className="m-cd-text">{hud.skill2Cd.toFixed(1)}</span>
             </div>
+          ) : (
+            <>
+              <span className="m-btn-sub">{cfg.skills.skill2.manaCost} MP</span>
+              <span className="m-btn-label">궁극기</span>
+            </>
           )}
         </button>
 
-        {/* Primary Melee Slash (Auto-Combo on Hold) */}
+        {/* Primary Basic Attack Button (Auto-Combo / Rapid Fire on Hold) */}
         <button
           id="mobile-btn-attack"
           type="button"
@@ -221,13 +260,29 @@ export function MobileTouchControls({
           }}
         >
           <svg viewBox="0 0 36 36" className="m-atk-icon" aria-hidden="true">
-            <path
-              d="M8 28L25 8L28 11L11 31L8 28Z"
-              fill={cfg.palette.slashPrimary}
-              stroke="#fff6e0"
-              strokeWidth="1.4"
-            />
-            <path d="M6 21L15 30" stroke="#e3be78" strokeWidth="2.8" strokeLinecap="round" />
+            {cfg.attackMotion === 'spear' ? (
+              <>
+                <path d="M7 29L27 9" stroke={cfg.palette.slashPrimary} strokeWidth="3.2" strokeLinecap="round" />
+                <polygon points="30,6 21,9 26,14" fill="#fff6e0" />
+              </>
+            ) : cfg.attackMotion === 'bow' ? (
+              <>
+                <path d="M12 7Q26 18 12 29" fill="none" stroke={cfg.palette.slashPrimary} strokeWidth="2.8" strokeLinecap="round" />
+                <path d="M12 8L12 28" stroke="#a8f2ff" strokeWidth="1.4" />
+                <path d="M7 18L29 18" stroke="#ffffff" strokeWidth="2.4" strokeLinecap="round" />
+                <polygon points="31,18 25,14 25,22" fill={cfg.palette.slashSpark} />
+              </>
+            ) : (
+              <>
+                <path
+                  d="M8 28L25 8L28 11L11 31L8 28Z"
+                  fill={cfg.palette.slashPrimary}
+                  stroke="#fff6e0"
+                  strokeWidth="1.4"
+                />
+                <path d="M6 21L15 30" stroke="#e3be78" strokeWidth="2.8" strokeLinecap="round" />
+              </>
+            )}
           </svg>
           <span className="m-btn-label">공격</span>
         </button>

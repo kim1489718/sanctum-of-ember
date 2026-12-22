@@ -131,6 +131,110 @@ export function renderSlashVfx(
     );
     const rx = sl.radius * 72 * (0.9 + t * 0.14);
     const alpha = Math.pow(1 - t, 0.9);
+    const style = sl.style ?? 'crescent';
+
+    // Scarlet long-range linear piercing spear thrust
+    if (style === 'thrust') {
+      const reach = sl.radius * 74 * (0.72 + t * 0.34);
+      ctx.save();
+      ctx.translate(center.x, center.y);
+      ctx.rotate(isoAngle);
+      ctx.globalCompositeOperation = 'lighter';
+
+      // Crimson energy lance beam
+      const grad = ctx.createLinearGradient(0, 0, reach, 0);
+      grad.addColorStop(0, 'rgba(224, 40, 40, 0)');
+      grad.addColorStop(0.3, pal.slashPrimary);
+      grad.addColorStop(0.85, pal.slashSecondary);
+      grad.addColorStop(1, '#ffffff');
+      ctx.globalAlpha = alpha * 0.88;
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(0, -18 * (1 - t * 0.45));
+      ctx.lineTo(reach, 0);
+      ctx.lineTo(0, 18 * (1 - t * 0.45));
+      ctx.closePath();
+      ctx.fill();
+
+      // Razor white lance core
+      ctx.globalAlpha = alpha * 0.98;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 6 * (1 - t * 0.55);
+      ctx.beginPath();
+      ctx.moveTo(6, 0);
+      ctx.lineTo(reach + 10, 0);
+      ctx.stroke();
+
+      // Twin golden cross-guard shockrings
+      ctx.strokeStyle = pal.slashSecondary;
+      ctx.lineWidth = 3 * (1 - t * 0.5);
+      ctx.globalAlpha = alpha * 0.78;
+      ctx.beginPath();
+      ctx.ellipse(reach * 0.38, 0, 8 + t * 14, 22 + t * 20, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(reach * 0.72, 0, 6 + t * 12, 16 + t * 16, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      drawStarFlare(ctx, reach + 6, 0, 26 * (1 - t * 0.4), pal.slashPrimary, alpha);
+      ctx.restore();
+      continue;
+    }
+
+    // Aoi 360-degree dual-flame whirl slash
+    if (style === 'whirl') {
+      const rot = t * 5.2;
+      ctx.save();
+      ctx.translate(center.x, center.y);
+      ctx.scale(1, 0.55);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = alpha * 0.85;
+      drawTaperedCrescent(ctx, rx, rot, rot + Math.PI * 1.4, 34 * (1 - t * 0.4), pal.slashPrimary);
+      ctx.globalAlpha = alpha * 0.8;
+      drawTaperedCrescent(ctx, rx * 0.82, rot + Math.PI, rot + Math.PI * 2.3, 24 * (1 - t * 0.4), pal.slashSecondary);
+      ctx.globalAlpha = alpha * 0.95;
+      drawTaperedCrescent(ctx, rx + 5, rot + 0.15, rot + Math.PI * 1.25, 8 * (1 - t * 0.4), '#ffffff');
+      ctx.restore();
+      continue;
+    }
+
+    // Edel X-cross twin flash slash
+    if (style === 'cross') {
+      const reach = rx * 1.18;
+      ctx.save();
+      ctx.translate(center.x, center.y);
+      ctx.globalCompositeOperation = 'lighter';
+      for (const delta of [-0.55, 0.55]) {
+        ctx.save();
+        ctx.rotate(isoAngle + delta);
+        ctx.globalAlpha = alpha * 0.9;
+        ctx.fillStyle = pal.slashPrimary;
+        ctx.beginPath();
+        ctx.moveTo(-reach * 0.35, 0);
+        ctx.quadraticCurveTo(reach * 0.3, -24 * (1 - t * 0.5), reach, 0);
+        ctx.quadraticCurveTo(reach * 0.3, 24 * (1 - t * 0.5), -reach * 0.35, 0);
+        ctx.fill();
+
+        ctx.fillStyle = pal.slashSpark;
+        ctx.beginPath();
+        ctx.moveTo(-reach * 0.25, 0);
+        ctx.quadraticCurveTo(reach * 0.3, -12 * (1 - t * 0.5), reach * 1.06, 0);
+        ctx.quadraticCurveTo(reach * 0.3, 12 * (1 - t * 0.5), -reach * 0.25, 0);
+        ctx.fill();
+
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 3.5 * (1 - t * 0.45);
+        ctx.beginPath();
+        ctx.moveTo(-reach * 0.28, 0);
+        ctx.lineTo(reach * 1.08, 0);
+        ctx.stroke();
+        ctx.restore();
+      }
+      drawStarFlare(ctx, Math.cos(isoAngle) * reach * 0.42, Math.sin(isoAngle) * reach * 0.42, 28 * (1 - t * 0.4), pal.slashSpark, alpha);
+      ctx.restore();
+      continue;
+    }
+
     const sweep = sl.arc * (0.72 + t * 0.35);
     const flip = sl.comboStep % 2 === 0 ? 1 : -1;
     const start = isoAngle - sweep * 0.5;
@@ -152,11 +256,11 @@ export function renderSlashVfx(
     ctx.globalAlpha = alpha * 0.42;
     drawTaperedCrescent(ctx, rx + 2, start - 0.08, end + 0.08, 48 * (1 - t * 0.45), pal.slashPrimary);
 
-    // Main vibrant tangerine crescent
+    // Main vibrant crescent
     ctx.globalAlpha = alpha * 0.85;
     drawTaperedCrescent(ctx, rx, start, end, 28 * (1 - t * 0.5), pal.slashPrimary);
 
-    // Secondary cobalt / ivory energy ribbon
+    // Secondary energy ribbon
     ctx.globalAlpha = alpha * 0.88;
     drawTaperedCrescent(ctx, rx - 5, start + 0.08, end - 0.08, 16 * (1 - t * 0.48), pal.slashSecondary);
 
@@ -296,6 +400,16 @@ export function renderAoeVfx(
       fillGrad.addColorStop(0.35, `rgba(255, 112, 16, ${0.38 * alpha})`);
       fillGrad.addColorStop(0.75, `rgba(29, 100, 232, ${0.22 * alpha})`);
       fillGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    } else if (aoe.characterId === 'scarlet') {
+      fillGrad.addColorStop(0, `rgba(255, 210, 130, ${0.5 * alpha})`);
+      fillGrad.addColorStop(0.38, `rgba(224, 40, 40, ${0.42 * alpha})`);
+      fillGrad.addColorStop(0.75, `rgba(148, 16, 22, ${0.26 * alpha})`);
+      fillGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    } else if (aoe.characterId === 'sylvia') {
+      fillGrad.addColorStop(0, `rgba(220, 250, 255, ${0.54 * alpha})`);
+      fillGrad.addColorStop(0.36, `rgba(38, 194, 240, ${0.42 * alpha})`);
+      fillGrad.addColorStop(0.75, `rgba(28, 108, 224, ${0.28 * alpha})`);
+      fillGrad.addColorStop(1, 'rgba(0,0,0,0)');
     } else {
       fillGrad.addColorStop(0, `rgba(220, 252, 255, ${0.50 * alpha})`);
       fillGrad.addColorStop(0.38, `rgba(56, 184, 204, ${0.36 * alpha})`);
@@ -374,7 +488,7 @@ export function renderAoeVfx(
     ctx.stroke();
     ctx.restore();
 
-    // Vertical additive flame pillars (Aoi) or radiant judgment lances (Edel)
+    // Vertical character-specific ultimates
     const pPhase = (aoe.age % 0.36) / 0.36;
     const pillarAlpha = alpha * Math.pow(1 - pPhase * 0.65, 1.0);
     ctx.save();
@@ -393,7 +507,6 @@ export function renderAoeVfx(
         const curH = ph * (0.48 + (1 - pPhase) * 0.6);
         const w = 24 * (1 - pPhase * 0.32);
 
-        // Glowing flame column
         const pg = ctx.createLinearGradient(px, py, px, py - curH);
         pg.addColorStop(0, 'rgba(255, 224, 110, 0.95)');
         pg.addColorStop(0.32, 'rgba(255, 118, 16, 0.85)');
@@ -407,7 +520,6 @@ export function renderAoeVfx(
         ctx.closePath();
         ctx.fill();
 
-        // Incandescent cobalt-white inner core
         ctx.fillStyle = 'rgba(210, 238, 255, 0.72)';
         ctx.beginPath();
         ctx.moveTo(px - w * 0.36, py);
@@ -416,6 +528,91 @@ export function renderAoeVfx(
         ctx.closePath();
         ctx.fill();
       }
+    } else if (aoe.characterId === 'scarlet') {
+      // Rotating crimson-and-gold cross-spear storm + raining crimson spears
+      ctx.save();
+      ctx.scale(1, 0.52);
+      ctx.rotate(aoe.age * 7.8);
+      for (let i = 0; i < 4; i++) {
+        ctx.save();
+        ctx.rotate((i * Math.PI) / 2);
+        drawTaperedCrescent(ctx, rx * 0.86, 0, 1.35, 22, '#e02828');
+        drawTaperedCrescent(ctx, rx * 0.92, 0.12, 1.15, 7, '#ffe066');
+        ctx.restore();
+      }
+      ctx.restore();
+
+      const spears = [-rx * 0.58, -rx * 0.28, 0, rx * 0.28, rx * 0.58];
+      spears.forEach((lx, idx) => {
+        const drop = (1 - Math.min(1, pPhase * 1.4)) * 210;
+        const ly = -drop + (idx % 2 === 0 ? 4 : -10);
+        const sg = ctx.createLinearGradient(lx, ly, lx, ly - 150);
+        sg.addColorStop(0, '#ffe066');
+        sg.addColorStop(0.4, '#e02828');
+        sg.addColorStop(1, 'rgba(224, 40, 40, 0)');
+        ctx.fillStyle = sg;
+        ctx.fillRect(lx - 4, ly - 140, 8, 130);
+
+        ctx.fillStyle = '#fff3d0';
+        ctx.beginPath();
+        ctx.moveTo(lx, ly + 14);
+        ctx.lineTo(lx - 9, ly - 16);
+        ctx.lineTo(lx, ly - 24);
+        ctx.lineTo(lx + 9, ly - 16);
+        ctx.closePath();
+        ctx.fill();
+
+        if (pPhase > 0.32) {
+          drawStarFlare(ctx, lx, ly + 6, 15 * (1 - pPhase * 0.5), '#e02828', pillarAlpha);
+        }
+      });
+    } else if (aoe.characterId === 'sylvia') {
+      // Shower of descending electric cyan energy arrows + jagged thunderbolt strikes
+      const cols = [-rx * 0.62, -rx * 0.36, -rx * 0.12, rx * 0.14, rx * 0.38, rx * 0.62];
+      cols.forEach((ax, idx) => {
+        const phase = ((aoe.age * 3.1 + idx * 0.21) % 1);
+        const ay = -230 * (1 - phase) + (idx % 2 === 0 ? 8 : -8);
+
+        ctx.strokeStyle = '#26c2f0';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(ax + 18, ay - 62);
+        ctx.lineTo(ax, ay);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+
+        ctx.fillStyle = '#a8f2ff';
+        ctx.beginPath();
+        ctx.moveTo(ax - 2, ay + 6);
+        ctx.lineTo(ax - 6, ay - 10);
+        ctx.lineTo(ax + 6, ay - 6);
+        ctx.closePath();
+        ctx.fill();
+      });
+
+      // Jagged thunderbolt pillars hitting the ground on each wave
+      const bolts = [-rx * 0.35, 0, rx * 0.35];
+      bolts.forEach((bx, bIdx) => {
+        if (pPhase > 0.68) return;
+        const rand = seededRand(Math.floor(aoe.age * 14) + bIdx * 13);
+        ctx.strokeStyle = '#26c2f0';
+        ctx.lineWidth = 9 * (1 - pPhase);
+        ctx.beginPath();
+        ctx.moveTo(bx + (rand() - 0.5) * 30, -250);
+        for (let seg = 1; seg <= 5; seg++) {
+          ctx.lineTo(bx + (rand() - 0.5) * 36, -250 + seg * 50);
+        }
+        ctx.stroke();
+
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 3 * (1 - pPhase);
+        ctx.stroke();
+
+        drawStarFlare(ctx, bx, 2, 22 * (1 - pPhase * 0.7), '#26c2f0', pillarAlpha);
+      });
     } else {
       // Descending radiant judgment lances & light shafts for Edel
       const lances = [-rx * 0.52, -rx * 0.24, 0, rx * 0.24, rx * 0.52];
@@ -423,7 +620,6 @@ export function renderAoeVfx(
         const dropOffset = (1 - Math.min(1, pPhase * 1.45)) * 195;
         const ly = -dropOffset + (idx % 2 === 0 ? 0 : 12);
 
-        // Tall sky beam
         const bg = ctx.createLinearGradient(lx, ly, lx, ly - 175);
         bg.addColorStop(0, idx % 2 === 0 ? 'rgba(255, 255, 255, 0.92)' : 'rgba(110, 238, 255, 0.9)');
         bg.addColorStop(0.4, 'rgba(255, 128, 24, 0.45)');
@@ -431,7 +627,6 @@ export function renderAoeVfx(
         ctx.fillStyle = bg;
         ctx.fillRect(lx - 10, ly - 175, 20, 180);
 
-        // Lance blade
         ctx.fillStyle = idx % 2 === 0 ? '#ffffff' : '#58e2f5';
         ctx.beginPath();
         ctx.moveTo(lx, ly + 10);
@@ -471,7 +666,73 @@ export function renderProjectiles(
     ctx.translate(s.x, s.y);
     ctx.globalCompositeOperation = 'lighter';
 
-    // Glowing comet tail
+    if (pr.kind === 'arrow' || pr.kind === 'pierce_arrow') {
+      const isPierce = pr.kind === 'pierce_arrow';
+      const len = isPierce ? 48 : 38;
+      ctx.rotate(ang);
+
+      // Luminous comet slipstream tail
+      const tail = ctx.createLinearGradient(8, 0, -len, 0);
+      tail.addColorStop(0, pr.coreColor);
+      tail.addColorStop(0.45, pr.color);
+      tail.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = tail;
+      ctx.beginPath();
+      ctx.moveTo(8, isPierce ? -8 : -5.5);
+      ctx.lineTo(-len, 0);
+      ctx.lineTo(8, isPierce ? 8 : 5.5);
+      ctx.closePath();
+      ctx.fill();
+
+      // Shaft glow + incandescent white energy arrow
+      ctx.strokeStyle = pr.color;
+      ctx.lineWidth = isPierce ? 6 : 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-22, 0);
+      ctx.lineTo(14, 0);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = isPierce ? 2.6 : 1.8;
+      ctx.stroke();
+
+      // Sharp chevron arrowhead
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(22, 0);
+      ctx.lineTo(8, isPierce ? -6.5 : -5);
+      ctx.lineTo(11, 0);
+      ctx.lineTo(8, isPierce ? 6.5 : 5);
+      ctx.closePath();
+      ctx.fill();
+
+      // Electric fletching wing ticks
+      ctx.strokeStyle = pr.coreColor;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-14, 0);
+      ctx.lineTo(-22, -6);
+      ctx.moveTo(-14, 0);
+      ctx.lineTo(-22, 6);
+      ctx.stroke();
+
+      // Crackling spark zig-zag around piercing arrow
+      if (isPierce) {
+        ctx.strokeStyle = '#a8f2ff';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(-16, -4);
+        ctx.lineTo(-6, 5);
+        ctx.lineTo(4, -5);
+        ctx.lineTo(14, 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+      continue;
+    }
+
+    // Default glowing orb comet tail
     ctx.save();
     ctx.rotate(ang);
     const tail = ctx.createLinearGradient(0, 0, -34, 0);
@@ -528,13 +789,26 @@ export function renderParticles(
   viewW: number,
   viewH: number
 ): void {
-  // Pass 1: Opaque / dark-outlined bone & blood debris
+  // Pass 1: Opaque / dark-outlined bone, blood, coin debris & soft footstep dust puffs
   for (const p of particles) {
-    if (p.kind !== 'bone' && p.kind !== 'blood' && p.kind !== 'coin') continue;
+    if (p.kind !== 'bone' && p.kind !== 'blood' && p.kind !== 'coin' && p.kind !== 'dust') continue;
     const t = p.age / p.maxAge;
     if (t >= 1) continue;
     const s = worldToScreen(p.wx, p.wy, camWx, camWy, viewW, viewH, p.z);
     ctx.save();
+    if (p.kind === 'dust') {
+      const r = p.size * (0.75 + t * 1.45);
+      ctx.globalAlpha = Math.max(0, (1 - t) * 0.44);
+      const dg = ctx.createRadialGradient(s.x, s.y, 1, s.x, s.y, r);
+      dg.addColorStop(0, p.color);
+      dg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = dg;
+      ctx.beginPath();
+      ctx.ellipse(s.x, s.y, r * 1.25, r * 0.72, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      continue;
+    }
     ctx.globalAlpha = Math.max(0, 1 - t);
     ctx.fillStyle = p.color;
     ctx.translate(s.x, s.y);
@@ -554,11 +828,11 @@ export function renderParticles(
     ctx.restore();
   }
 
-  // Pass 2: Additive luminous flame plumes, embers, velocity-stretched sparks & shockrings
+  // Pass 2: Additive luminous flame plumes, embers, velocity-stretched sparks, lightning & shockrings
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   for (const p of particles) {
-    if (p.kind === 'bone' || p.kind === 'blood' || p.kind === 'coin') continue;
+    if (p.kind === 'bone' || p.kind === 'blood' || p.kind === 'coin' || p.kind === 'dust') continue;
     const t = p.age / p.maxAge;
     if (t >= 1) continue;
     const s = worldToScreen(p.wx, p.wy, camWx, camWy, viewW, viewH, p.z);
@@ -575,6 +849,20 @@ export function renderParticles(
       ctx.arc(0, 0, p.size * (0.4 + t * 2.2), 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
+    } else if (p.kind === 'lightning') {
+      const rand = seededRand(p.wx * 97 + p.wy * 53 + p.age * 30);
+      ctx.globalAlpha = alpha * 0.92;
+      ctx.strokeStyle = p.color;
+      ctx.lineWidth = p.size * (1 - t * 0.5);
+      ctx.beginPath();
+      ctx.moveTo(s.x + (rand() - 0.5) * 14, s.y - 36);
+      ctx.lineTo(s.x + (rand() - 0.5) * 20, s.y - 16);
+      ctx.lineTo(s.x + (rand() - 0.5) * 16, s.y + 4);
+      ctx.lineTo(s.x + (rand() - 0.5) * 12, s.y + 18);
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(1, p.size * 0.35 * (1 - t * 0.5));
+      ctx.stroke();
     } else if (p.kind === 'flame') {
       const r = p.size * (1.25 - t * 0.55);
       const g = ctx.createRadialGradient(s.x, s.y, 1, s.x, s.y, r * 2.2);

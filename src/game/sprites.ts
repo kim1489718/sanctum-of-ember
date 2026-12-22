@@ -1,6 +1,8 @@
 export type SpriteKey =
   | 'aoi'
   | 'edel'
+  | 'scarlet'
+  | 'sylvia'
   | 'skeleton_warrior'
   | 'skeleton_mage'
   | 'hell_demon'
@@ -17,6 +19,8 @@ export interface SpriteAsset {
 const ALL_KEYS: SpriteKey[] = [
   'aoi',
   'edel',
+  'scarlet',
+  'sylvia',
   'skeleton_warrior',
   'skeleton_mage',
   'hell_demon',
